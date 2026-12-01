@@ -44,6 +44,7 @@ const future = minutes => new Date(Date.now() + minutes * 60000).toISOString()
 
 const nativeStorageCalls = []
 const openDevices = new Set()
+const defaultBackHandlers = new WeakMap()
 function unsupportedStorage(method) {
   return () => {
     nativeStorageCalls.push(method)
@@ -62,6 +63,7 @@ afterEach(() => {
 function keyUp(page, code) {
   let consumed = false
   page.onKeyUp({ code, preventDefault() { consumed = true } })
+  if (code === 'Backspace' && !consumed) defaultBackHandlers.get(page)?.()
   return consumed
 }
 
@@ -77,14 +79,14 @@ function storedReminder(id, content, minutes, status = 'queued') {
     status, canCancel: status === 'queued' }
 }
 
-function glasses() {
+function glasses({ honorsDefaultBack = true } = {}) {
   let runtime = { globalData: {} }
   const calls = []
   const spoken = []
   const rows = new Map()
   const requests = new Map()
   const connection = { loseNextScheduleReply: false, accountId: 'alice', profileReads: 0 }
-  const host = { closes: 0 }
+  const host = { closes: 0, defaultBacks: 0 }
   globalThis.window = { close() { host.closes++ } }
   let previousPage
   globalThis.getApp = () => {
@@ -179,6 +181,11 @@ function glasses() {
       if (update.busy === false) opened.resolve(page)
     } }
     previousPage = page
+    defaultBackHandlers.set(page, () => {
+      if (previousPage !== page) return
+      host.defaultBacks++
+      if (honorsDefaultBack) closePage()
+    })
     page.onLoad(query)
     page.onShow()
     return { page, ready: opened.promise, renders }
@@ -644,8 +651,8 @@ test('a swipe previews each real category; one click browses its rows in place a
   assert.equal(page.data.focusLabel, '全部提醒')
   assert.equal(page.data.title, '早上发资料')
   assert.equal(app.host.closes, 0)
-  assert.equal(await press(page, 'Backspace'), true)
-  assert.equal(app.host.closes, 1)
+  assert.equal(await press(page, 'Backspace'), false)
+  assert.deepEqual(app.host, { defaultBacks: 1, closes: 0 })
   assert.equal(app.calls('prepare').length, 0)
   assert.equal(app.calls('schedule').length, 0)
   assert.equal(app.calls('cancel').length, 0)
@@ -811,7 +818,8 @@ test('showing the same page without a new command always leaves history or cance
 })
 
 for (const phase of ['ready', 'reading profile', 'reading list']) {
-  test('Backspace closes the root exactly once while ' + phase + ', including late responses and the host lifecycle', async () => {
+  test('native Backspace exits the root while ' + phase + ' without a redundant fallback close or refresh', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
     const app = glasses()
     const row = storedReminder('latest', '核对会场时间', 10)
     app.rows.set(row.id, row)
@@ -820,20 +828,18 @@ for (const phase of ['ready', 'reading profile', 'reading list']) {
     if (phase === 'reading list') app.connection.listGate = gate
     const { page, ready, renders } = app.launch({})
     if (phase === 'ready') await ready
-    if (phase === 'reading profile') await until(() => app.connection.profileReads === 1, 'the profile read must be pending')
-    if (phase === 'reading list') await until(() => app.calls('list').length === 1, 'the list read must be pending')
+    else await new Promise(resolve => setImmediate(resolve))
+    if (phase === 'reading profile') assert.equal(app.connection.profileReads, 1)
+    if (phase === 'reading list') assert.equal(app.calls('list').length, 1)
     const renderCount = renders.length
     const listReads = app.calls('list').length
-    assert.equal(keyUp(page, 'Backspace'), true)
-    assert.equal(app.host.closes, 1)
-    assert.equal(keyUp(page, 'Backspace'), true, 'the closing page must consume repeated Backspace')
-    page.onShow()
-    page.onHide()
+    assert.equal(keyUp(page, 'Backspace'), false)
+    assert.deepEqual(app.host, { defaultBacks: 1, closes: 0 })
     page.onShow()
     gate.resolve()
     await new Promise(resolve => setImmediate(resolve))
-    page.onUnload()
-    assert.equal(app.host.closes, 1)
+    t.mock.timers.tick(1000)
+    assert.deepEqual(app.host, { defaultBacks: 1, closes: 0 })
     assert.equal(app.connection.profileReads, 1)
     assert.equal(app.calls('list').length, listReads)
     assert.deepEqual(renders.slice(renderCount).filter(update => 'title' in update || update.busy === true || update.opening === true), [],
@@ -843,6 +849,114 @@ for (const phase of ['ready', 'reading profile', 'reading list']) {
     assert.deepEqual(app.spoken, [])
   })
 }
+
+test('if native Backspace gets no lifecycle response, window.close runs once after 350 ms', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const app = glasses({ honorsDefaultBack: false })
+  const page = await app.open({})
+  const reads = app.calls('list').length
+  assert.equal(keyUp(page, 'Backspace'), false)
+  assert.deepEqual(app.host, { defaultBacks: 1, closes: 0 })
+  t.mock.timers.tick(349)
+  assert.equal(app.host.closes, 0)
+  assert.equal(keyUp(page, 'Backspace'), true)
+  keyUp(page, 'Enter')
+  page.activate({ type: 'tap' })
+  page.onShow()
+  t.mock.timers.tick(1)
+  assert.equal(app.host.closes, 1)
+  assert.equal(keyUp(page, 'Backspace'), false, 'a new intentional Backspace can retry the native default after the fallback')
+  page.onHide()
+  page.onUnload()
+  page.onShow()
+  t.mock.timers.tick(1000)
+  assert.deepEqual(app.host, { defaultBacks: 2, closes: 1 })
+  assert.equal(app.calls('list').length, reads)
+  assert.equal(app.connection.profileReads, 1)
+  assert.equal(app.calls('cancel').length, 0)
+  assert.equal(app.calls('schedule').length, 0)
+})
+
+for (const lifecycle of ['onHide', 'onUnload']) {
+  test('even a delayed ' + lifecycle + ' alone cancels the pending window.close fallback', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const app = glasses({ honorsDefaultBack: false })
+    const page = await app.open({})
+    assert.equal(keyUp(page, 'Backspace'), false)
+    t.mock.timers.tick(349)
+    page[lifecycle]()
+    t.mock.timers.tick(1000)
+    assert.deepEqual(app.host, { defaultBacks: 1, closes: 0 })
+  })
+}
+
+test('a normal hide with no pending close timer is safe on a host that rejects missing timer handles', async t => {
+  const app = glasses()
+  const page = await app.open({})
+  const invalid = []
+  const clear = globalThis.clearTimeout
+  t.mock.method(globalThis, 'clearTimeout', handle => {
+    if (handle == null) {
+      invalid.push(handle)
+      throw Error('timer handle required')
+    }
+    clear(handle)
+  })
+  page.onHide()
+  const reads = app.calls('list').length
+  page.onShow()
+  await until(() => !page.data.busy && app.calls('list').length > reads, 'a regular hide must allow a later refresh')
+  assert.deepEqual(invalid, [])
+  assert.deepEqual(app.host, { defaultBacks: 0, closes: 0 })
+})
+
+test('a host can reuse a hidden page for a new account after exit, but cannot resume an unloaded page', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const app = glasses({ honorsDefaultBack: false })
+  const alice = storedReminder('old-user', '领取个人资料', 5)
+  const bob = { ...storedReminder('new-user', '归还遥控器', 10), accountId: 'bob' }
+  const history = { ...storedReminder('new-history', '买两节电池', -10, 'sent'), accountId: 'bob' }
+  for (const row of [alice, bob, history]) app.rows.set(row.id, row)
+  const { page, ready, renders } = app.launch({})
+  await ready
+  assert.equal(page.data.title, alice.content)
+  assert.equal(keyUp(page, 'Backspace'), false)
+  t.mock.timers.tick(350)
+  assert.equal(app.host.closes, 1)
+  page.onHide()
+
+  app.connection.accountId = 'bob'
+  const profile = app.connection.profileGate = Promise.withResolvers()
+  const list = app.connection.listGate = Promise.withResolvers()
+  const firstNewRender = renders.length
+  page.onShow()
+  assert.notEqual(page.data.title, alice.content, 'hide-only reuse must clear the previous account before awaiting its replacement')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(app.connection.profileReads, 2)
+  profile.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(app.calls('list').at(-1).accountId, 'bob')
+  assert.notEqual(page.data.title, alice.content)
+  list.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(page.data.title, bob.content)
+  assert.equal(page.data.focusLabel, '待提醒')
+  assert.equal(await press(page, 'ArrowRight'), true)
+  assert.equal(page.data.focusLabel, '提醒记录')
+  assert.equal(page.data.title, history.content)
+  assert.ok(!JSON.stringify(renders.slice(firstNewRender)).includes(alice.content))
+  assert.deepEqual(app.spoken, [])
+  assert.equal(app.calls('schedule').length, 0)
+  assert.equal(app.calls('cancel').length, 0)
+
+  page.onUnload()
+  const finalRender = renders.length
+  page.onShow()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(app.connection.profileReads, 2)
+  assert.equal(app.calls('list').length, 2)
+  assert.equal(renders.length, finalRender)
+})
 
 test('clicking a pending row asks about that row in place and only an explicit confirmation cancels it', async () => {
   const app = glasses()
@@ -903,8 +1017,8 @@ test('back unwinds speech, cancellation and the selected reminder one step at a 
   assert.equal(await press(page, 'Backspace'), true)
   assert.equal(page.data.focusLabel, '待提醒')
   assert.equal(app.host.closes, 0)
-  assert.equal(await press(page, 'Backspace'), true)
-  assert.equal(app.host.closes, 1)
+  assert.equal(await press(page, 'Backspace'), false)
+  assert.deepEqual(app.host, { defaultBacks: 1, closes: 0 })
   assert.equal(app.calls('schedule').length, 0)
   assert.equal(app.calls('cancel').length, 0)
 })
@@ -1040,8 +1154,8 @@ test('an account timeout remains on the same home and a successful retry restore
   const blocked = await unconfigured.open({})
   assert.match(blocked.data.title, /工作流/)
   assert.equal(unconfigured.calls('list').length, 0)
-  assert.equal(await press(blocked, 'Backspace'), true)
-  assert.equal(unconfigured.host.closes, 1)
+  assert.equal(await press(blocked, 'Backspace'), false)
+  assert.deepEqual(unconfigured.host, { defaultBacks: 1, closes: 0 })
 })
 
 test('a late history response from a closed page cannot speak or replace the current home selection', async () => {

@@ -121,6 +121,8 @@ export default {
   },
   onLoad(query = {}) {
     this._closing = false
+    this._unloaded = false
+    this._closeTimer = null
     this._active = false
     this._opening = true
     this._sessionAccount = null
@@ -134,7 +136,8 @@ export default {
     this._day = ''
   },
   onShow() {
-    if (this._closing || this._active) return
+    if (this._unloaded || this._active) return
+    this._closing = false
     this._active = true
     if (!this._command) this._homeIndex = 0
     const query = this._command || { action: 'home' }
@@ -142,8 +145,15 @@ export default {
     this.run(query, null, query.action !== 'home')
   },
   onHide() { this.suspend() },
-  onUnload() { this.suspend() },
+  onUnload() {
+    this._unloaded = true
+    this.suspend()
+  },
   suspend() {
+    if (this._closeTimer != null) {
+      clearTimeout(this._closeTimer)
+      this._closeTimer = null
+    }
     if (!this._active) return
     this._allRows = null
     this._rowSession = null
@@ -605,11 +615,16 @@ export default {
   back() {
     if (this.data.voiceState) { this.stopVoice(); return true }
     if (this._isHome || this._stage === 'setup' || this._stage === 'debug') {
-      if (typeof window === 'undefined' || typeof window.close !== 'function') return false
       this._closing = true
-      try { window.close() } catch { this._closing = false; return false }
-      this.suspend()
-      return true
+      this._epoch++
+      this._running = false
+      // Let the host handle the root Backspace. Some hosts only implement this default action.
+      this._closeTimer = setTimeout(() => {
+        this._closeTimer = null
+        if (!this._active) return
+        try { if (typeof window !== 'undefined') window.close?.() } catch {}
+      }, 350)
+      return false
     }
     if (this._running) {
       if (['create', 'retry', 'confirmCancel'].includes(this._lastAction?.action)) {
@@ -682,7 +697,7 @@ export default {
     } catch (error) { fail(error.message) }
   },
   onVoiceWakeup(event) {
-    if (!this._active || !this.data.voiceEnabled) return
+    if (!this._active || this._closing || !this.data.voiceEnabled) return
     if (this.data.voiceState) {
       event?.preventDefault?.()
       this._voiceGuardUntil = Date.now() + 650
@@ -695,7 +710,11 @@ export default {
     this.listen()
   },
   onKeyUp(event) {
-    if (this._closing) { event.preventDefault(); return }
+    if (this._closing) {
+      // If neither route closed the agent, another intentional Back can retry the host default.
+      if (event.code !== 'Backspace' || event.repeat || !this._active || this._closeTimer != null) event.preventDefault()
+      return
+    }
     if (!this._active) return
     if (event.code === 'Backspace') {
       if (event.repeat) { event.preventDefault(); return }
