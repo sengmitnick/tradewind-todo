@@ -1,7 +1,8 @@
 <script def>
 {
   "navigationBarTitleText": "信风提醒",
-  "description": "用语音创建、查询或取消当前眼镜用户的提醒。打开页面后由应用读取和播报工作流的真实结果。",
+  "target": "_blank",
+  "description": "打开信风提醒的全屏首页。用户可以滑动镜腿、单击选择，也可以说出要创建、查询或取消的提醒。",
   "schema": {"data": {"type": "object", "properties": {
     "action": {"type":"string","enum":["create","upcoming","history","overdue","all","read","next","previous","cancel","confirmCancel","dismiss","retry","abandonRetry"],"description":"创建提醒、查询待提醒、查看提醒记录、查看已经到点、查看全部、按序号朗读、读下一条、读上一条、选择要取消的提醒、明确确认取消、放弃取消、重试上次创建或明确放弃原预约的本机重试。只在用户明确说确认取消时传 confirmCancel。"},
     "content": {"type":"string","description":"创建的提醒原文，或取消时用户说的事项关键词。只传入用户提供的文字。"},
@@ -17,17 +18,27 @@
 import wx from 'wx'
 import { createOpenAPI } from 'open'
 import { debugProfile, workflowAgentId, workflowReady } from '../../lib/config.js'
-import { createWorkflowInvoker } from '../../lib/workflow.js'
+import { createWorkflowInvoker, newLocalId } from '../../lib/workflow.js'
 import { storageKey, absoluteTime, hasPendingTicket, submitTask } from '../../lib/todo.js'
 import { recognizeSpeech, parseSpeech } from '../../lib/voice.js'
 import { listReminders, viewReminders, findReminders, cancelReminder, statusText } from '../../lib/reminders.js'
 
+const mainMenu = [
+  ['new','新建提醒'], ['upcoming','待提醒'], ['history','提醒记录'], ['overdue','已到点'], ['all','全部提醒'],
+]
+const durations = [1, 5, 10, 30]
+const selectHint = '前后滑动选择 · 单击打开 · 双击返回'
 const names = { pending: '待提醒', history: '提醒记录', overdue: '已到点', all: '全部提醒', matches: '选择提醒' }
 const errors = {
   open_service_timeout: '连接 Rokid 账号服务超时，请重试。',
   account_profile_timeout: '读取 Rokid 账号超时，请重试。',
   workflow_mismatch: '工作流回包不完整，请检查对应分支。',
   workflow_timeout: '暂未收到工作流回复，请重试。',
+  workflow_auth_required: '灵珠账号授权未通过，请检查 Rokid 账号的登录和授权状态。',
+  workflow_not_visible: '当前账号无法访问这个灵珠智能体，请检查智能体的使用权限。',
+  workflow_unpublished: '当前账号无法调用已发布版本，请核对灵珠智能体的发布状态。',
+  workflow_unavailable: '当前宿主未提供灵珠调用接口，请检查眼镜和 Rokid AI App 版本。',
+  workflow_error: '灵珠执行请求失败，请重试或检查工作流运行记录。',
   incompatible_workflow: '工作流版本不匹配，请重新绑定新版工作流。',
   workflow_empty_reply: '工作流没有返回结果，请重试。',
   workflow_disconnected: '灵珠连接中断，请重试。',
@@ -78,33 +89,106 @@ function remember(key, data) {
 }
 
 export default {
-  data: { section: '信风提醒', counter: '', title: '正在读取提醒…', detail: '', hint: '', primaryText: '', otherText: '', busy: false },
+  data: { section: '信风提醒', counter: '', title: '正在读取提醒…', detail: '', hint: '', primaryText: '', otherText: '', focusLabel: '', options: [], busy: false,
+    booting: true, bootMessage: '正在启动…', signal: 0 },
   onLoad(query = {}) {
-    this._command = query
+    this._sessionAccount = null
+    this._conversation = null
+    this._command = Object.keys(query).length ? query : { action: 'home' }
     this._epoch = 0
-    this.setData({ voiceEnabled: !debugProfile && Boolean(workflowAgentId) && workflowReady })
+    const configured = !debugProfile && Boolean(workflowAgentId) && workflowReady
+    this.setData({ voiceEnabled: configured, booting: configured && this._command.action === 'home' })
     this._view = 'pending'
     this._day = ''
   },
   onShow() {
     this._active = true
-    const query = this._command || { action: 'resume' }
+    if (this.data.booting && this._pulse == null) {
+      this._pulse = setInterval(() => this.setData({ signal: (this.data.signal + 1) % 3 }), 340)
+    }
+    const query = this._command || { action: this._isHome ? 'home' : 'resume' }
     this._command = null
     this.run(query)
   },
   onHide() { this.suspend() },
   onUnload() { this.suspend() },
+  endBoot() {
+    if (this._pulse != null) {
+      clearInterval(this._pulse)
+      this._pulse = null
+    }
+    if (this.data.booting) this.setData({ booting: false })
+  },
   suspend() {
+    this.endBoot()
     this._active = false
     this._epoch++
     this._running = false
     this.stopVoice()
     this._rows = []
-    this.setData({ section: '信风提醒', counter: '', title: '正在读取提醒…', detail: '', hint: '', primaryText: '', otherText: '', busy: false })
+    this._repeat = null
+    this._options = []
+    this.setData({ options: [], focusLabel: '', section: '信风提醒', counter: '', title: '正在读取提醒…', detail: '', hint: '', primaryText: '', otherText: '', busy: false })
   },
   card(stage, title, detail = '', primaryText = '', otherText = '', hint = '', section = '信风提醒', counter = '') {
     this._stage = stage
-    this.setData({ section, counter, title, detail, primaryText, otherText, hint })
+    this._options = []
+    this.setData({ section, counter, menuCounter: '', title, detail, primaryText, otherText, hint: hint || (primaryText ? selectHint : ''), notice: '', options: [], focusLabel: '' })
+    if (stage !== 'list' && primaryText) {
+      const options = [['primary', primaryText]]
+      if (otherText) options.push(['secondary', otherText])
+      this.menu(options)
+    }
+  },
+  menu(options, focus = 0) {
+    this._options = options
+    this._focus = Math.max(0, Math.min(focus, options.length - 1))
+    this.drawMenu()
+  },
+  drawMenu() {
+    const options = this._options
+    const pos = this._focus
+    const start = Math.max(0, Math.min(pos - 1, options.length - 3))
+    this.setData({
+      options: options.slice(start, start + 3).map(([key, label], i) => ({
+        key, label, index: start + i, selected: start + i === pos,
+      })),
+      focusLabel: options[pos][1],
+      menuCounter: options.length > 3 ? (pos + 1) + ' / ' + options.length : '',
+    })
+  },
+  showHome(title, detail, focus = 0) {
+    this.card('home', title, detail, '', '', '前后滑动选择 · 单击打开 · 双击退出')
+    this.menu(mainMenu, focus)
+  },
+  showNew() {
+    this._repeat = null
+    this.card('new', '新建提醒', '可设置计时，或说出事项和时间。', '', '', selectHint)
+    this.menu([['timer','计时提醒'], ['speak','语音自定义']])
+  },
+  showDurations(focus = 0) {
+    this.card('duration', this._repeat?.content || '计时提醒', '多久以后提醒你？', '', '', selectHint)
+    this.menu(durations.map(n => [n, n + '分钟后']), focus)
+  },
+  reviewTimer(minutes) {
+    this._minutes = minutes
+    const content = this._repeat?.content || minutes + '分钟计时结束'
+    this.card('review', content, '确认后 ' + minutes + ' 分钟提醒', '', '', selectHint, '创建提醒')
+    this.menu([['submit','确认创建'], ['timing','重新选时间']])
+  },
+  showDetail() {
+    const row = this._rows?.[this._position]
+    if (!row) return this.run({action: 'home'})
+    this.card('detail', row.content, clock(row.sendAt) + ' · ' + statusText(row), '', '', selectHint, '提醒详情')
+    const options = [['repeat','再提醒一次']]
+    if (row.canCancel) options.push(['cancel','取消这条'])
+    options.push(['list','返回列表'])
+    this.menu(options)
+  },
+  showConnection(stageText) {
+    if (this.data.booting) this.setData({ bootMessage: stageText })
+    if (this._stage === 'home') this.setData({ detail: stageText })
+    else this.card('loading', stageText)
   },
   async run(query = {}, selected = null) {
     if (this._running || !this._active) return
@@ -113,6 +197,9 @@ export default {
     const current = () => this._active && this._epoch === epoch
     const action = query.action || (query.content || query.sendAt || query.delaySeconds != null ? 'create' : 'upcoming')
     this._running = true
+    this._isHome = action === 'home'
+    if (action === 'home') this.showHome('我的提醒', '正在读取待提醒…')
+    else this.card('loading', '正在读取提醒…')
     this.setData({ busy: true })
     this._lastAction = query
     this._lastSelection = selected
@@ -122,17 +209,17 @@ export default {
         return
       }
       if (!workflowAgentId && !debugProfile) {
-        this.card('error', '尚未配置工作流', '请在 lib/service-config.local.js 填写灵珠智能体 ID。')
+        this.card('setup', '尚未配置工作流', '请在 lib/service-config.local.js 填写灵珠智能体 ID。')
         return
       }
       if (!workflowReady && !debugProfile) {
         this.card('setup', '请先绑定新版工作流', '绑定支持查询和取消的新版工作流后，在本地配置启用 reminderWorkflowReady。')
         return
       }
-      this.card('loading', '正在连接 Rokid 账号服务…')
+      this.showConnection('正在连接 Rokid 账号服务…')
       const api = await accountStep(createOpenAPI(), 'open_service_timeout')
       if (!current()) return
-      this.card('loading', '正在读取 Rokid 账号…')
+      this.showConnection('正在读取 Rokid 账号…')
       const profile = await accountStep(api.account.getProfile(), 'account_profile_timeout')
       const account = profile?.data || profile
       if (!current()) return
@@ -154,9 +241,38 @@ export default {
         wx.removeStorageSync(stateKey)
         wx.setStorageSync(actorKey, accountId)
       }
-      this.card('loading', '正在连接提醒工作流…')
-      const invoke = createWorkflowInvoker(api, workflowAgentId, current)
+      this.showConnection('正在连接提醒工作流…')
+      if (this._sessionAccount !== accountId || !this._conversation) {
+        this._sessionAccount = accountId
+        this._conversation = newLocalId().replace(/-/g, '').slice(0, 32)
+      }
+      const invoke = createWorkflowInvoker(api, workflowAgentId, current, this._conversation)
       const ctx = { key, stateKey, accountId, invoke, current }
+      this._account = accountId
+      if (action === 'home') {
+        const rows = await listReminders({accountId, invoke})
+        if (!current()) return
+        const pending = viewReminders(rows, 'pending')
+        const first = pending[0]
+        this._repeat = null
+        this._view = 'pending'
+        this._day = ''
+        this._isHome = true
+        remember(stateKey, first ? { ids: [first.id], view: 'pending', position: 0 } : {})
+        this.showHome(first ? first.content : '当前没有待提醒事项',
+          first ? '最近一条 · ' + clock(first.sendAt) + ' · 共 ' + pending.length + ' 条' : '', this._focus)
+        return
+      }
+      if (action === 'create' && selected) {
+        if (selected.accountId && selected.accountId !== accountId) throw Error('当前账号已切换，请重新选择提醒。')
+        if (selected.id) {
+          const rows = await listReminders({accountId, invoke})
+          if (!current()) return
+          if (!rows.some(row => row.id === selected.id && row.content === query.content)) {
+            throw Error('原提醒已改变，请刷新列表后重新选择。')
+          }
+        }
+      }
       if (action === 'resume') {
         const context = recent(stateKey)
         if (context.cancelId) return await this.cancelIntent('resumeCancel', {}, ctx)
@@ -185,11 +301,17 @@ export default {
       if (!current()) return
       const code = error?.message || ''
       const hint = errors[code] || (/[\u3400-\u9fff]/.test(code) ? code : '未能取得工作流结果，请检查网络或工作流配置。')
+      if (action === 'home') {
+        this.showHome('暂时读不到待提醒', hint, this._focus)
+        this.menu([...mainMenu, ['home', '重新读取']], this._focus)
+        return
+      }
       const retryCreate = this._stage === 'submitting'
       this.card(retryCreate ? 'retry' : 'error', hint, '', '重试', '查看提醒')
       say(hint)
     } finally {
       if (current()) {
+        this.endBoot()
         this._running = false
         this.setData({ busy: false })
       }
@@ -233,7 +355,7 @@ export default {
         return
       }
       remember(ctx.stateKey, {})
-      task = { operationId: crypto.randomUUID(), content, sendAt }
+      task = { operationId: newLocalId(), content, sendAt }
       wx.setStorageSync(ctx.key, task)
     }
     this.card('submitting', '正在预约', task.content)
@@ -256,7 +378,7 @@ export default {
     if (!ctx.current()) return
     const message = '已设好，' + clock(confirmed.sendAt) + '提醒你' + confirmed.content + '。'
     say(message)
-    await this.refreshAfterChange(ctx, 'pending', '已预约 · ' + confirmed.content, confirmed.content, confirmed.reminderId)
+    await this.refreshAfterChange(ctx, 'pending', '已预约', confirmed.content, confirmed.reminderId)
   },
   async refreshAfterChange(ctx, view, title, content, focusId) {
     try { await this.loadList(ctx, view, '', title, true, focusId) }
@@ -310,16 +432,17 @@ export default {
     const row = this._rows[this._position]
     const group = this._group
     const section = names[group]
-    const other = group === 'pending' ? '提醒记录' : '待提醒'
     if (!row) {
       const title = group === 'pending' ? '当前没有待提醒事项' : '没有符合条件的提醒'
-      this.card('list', title, this._notice || '', '说话', other,
-        '可以说「十分钟后提醒我喝水」', section)
+      this.card('list', title, this._notice || '', '', '', selectHint, section)
+      this.menu([['home','返回首页'], ['new','新建提醒']])
       return
     }
     const counter = (this._position + 1) + ' / ' + this._rows.length
-    this.card('list', row.content, clock(row.sendAt) + ' · ' + statusText(row), row.canCancel ? '取消这条' : '刷新', other,
-      this._notice || (this._rows.length > 1 ? '滑动翻看，或说「取消第二条」。' : ''), section, counter)
+    this.card('list', row.content, clock(row.sendAt) + ' · ' + statusText(row),
+      group === 'matches' ? '选择这条' : '查看详情', '',
+      '前后滑动翻条 · 单击' + (group === 'matches' ? '选择' : '看详情') + ' · 双击返回', section, counter)
+    this.setData({ notice: this._notice })
   },
   async cancelIntent(action, query, ctx, selected) {
     const snapshot = recent(ctx.stateKey)
@@ -392,7 +515,8 @@ export default {
   askCancel(ctx, row) {
     this._shownCancel = { id: row.id, accountId: ctx.accountId }
     remember(ctx.stateKey, { cancelId: row.id })
-    this.card('confirm', row.content, clock(row.sendAt), '确认取消', '保留提醒', '请说「确认取消」或「保留」。', '取消这条提醒？')
+    this.card('confirm', row.content, clock(row.sendAt), '确认取消', '保留提醒', selectHint, '取消这条提醒？')
+    this.menu([['secondary','保留提醒'], ['primary','确认取消']])
     say('确认取消' + clock(row.sendAt) + '的' + row.content + '吗？')
   },
   primary() {
@@ -403,15 +527,84 @@ export default {
     if (this._stage === 'retry') return this.run({ action: 'retry' })
     if (this._stage === 'debug') return this.run({ action: 'profile' })
     if (this._stage === 'error') return this.run(this._lastAction, this._lastSelection)
-    if (this._stage === 'draft' || (this._stage === 'list' && !this._rows.length)) return this.listen()
-    const row = this._rows?.[this._position]
-    if (this._stage === 'list' && row?.canCancel) return this.run({ action: 'cancel', index: this._position + 1 }, { id: row.id, accountId: this._rowAccount })
+    if (this._stage === 'draft') return this.listen()
+    if (this._stage === 'list') {
+      if (this._group !== 'matches') return this.showDetail()
+      return this.selectCancellation()
+    }
     return this.run({ action: this._view === 'pending' ? 'upcoming' : this._view, date: this._day })
   },
   secondary() {
     if (this._stage === 'legacy') return this.run({ action: 'abandonRetry' })
     if (this._stage === 'confirm') return this.run({ action: 'dismiss' })
     return this.run({ action: this.data.otherText === '提醒记录' ? 'history' : 'upcoming' })
+  },
+  selectCancellation() {
+    const row = this._rows[this._position]
+    if (row?.canCancel) {
+      return this.run({action: 'cancel', index: this._position + 1}, {id: row.id, accountId: this._rowAccount})
+    }
+  },
+  releaseHomeRead() {
+    // Navigation can proceed while a read-only home refresh is waiting for the network.
+    if (this._running && this._stage === 'home') {
+      this._epoch++
+      this._running = false
+      this.setData({busy: false})
+    }
+  },
+  choose(index) {
+    if (!this._active || this.data.voiceState) return
+    const key = this._options?.[index]?.[0]
+    if (key === undefined) return
+    this.releaseHomeRead()
+    if (this._running) return
+    switch (key) {
+      case 'new': return this.showNew()
+      case 'timer': return this.showDurations()
+      case 'speak': return this.listen()
+      case 'repeat':
+        this._repeat = this._rows[this._position]
+        return this.showDurations()
+      case 'timing': return this.showDurations(durations.indexOf(this._minutes))
+      case 'submit': {
+        const source = this._repeat
+        const minutes = this._minutes
+        return this.run({action: 'create', content: source?.content || minutes + '分钟计时结束',
+          sendAt: new Date(Date.now() + minutes * 60000).toISOString()},
+          {id: source?.id, accountId: source ? this._rowAccount : this._account})
+      }
+      case 'cancel': return this.selectCancellation()
+      case 'list': return this.showRow()
+      case 'primary': return this.primary()
+      case 'secondary': return this.secondary()
+      default: return typeof key === 'number' ? this.reviewTimer(key) : this.run({action: key})
+    }
+  },
+  tapOption(event) {
+    return this.choose(Number(event.currentTarget?.dataset?.index ?? event.target?.dataset?.index))
+  },
+  back() {
+    if (this.data.voiceState) { this.stopVoice(); return true }
+    if (this._stage === 'home' || this._stage === 'setup' || (this._stage === 'error' && this._isHome) || !this._active) return false
+    if (this._running) {
+      if (['create', 'retry', 'confirmCancel'].includes(this._lastAction?.action)) {
+        this.setData({hint: '正在提交，请稍候。'})
+        return true
+      }
+      this._epoch++
+      this._running = false
+      this.run({action: 'home'})
+      return true
+    }
+    switch (this._stage) {
+      case 'review': this.showDurations(durations.indexOf(this._minutes)); break
+      case 'duration': this._repeat ? this.showDetail() : this.showNew(); break
+      case 'detail': this.showRow(); break
+      case 'confirm': this.run({ action: 'dismiss' }); break
+      default: this.run({ action: 'home' })
+    }
+    return true
   },
   move(step) {
     if (this._running || this._stage !== 'list' || !this._rows.length) return
@@ -463,32 +656,70 @@ export default {
   },
   onVoiceWakeup() { this.listen() },
   onKeyUp(event) {
-    if (event.code === 'Enter') {
-      event.preventDefault()
-      if (this.data.primaryText) this.primary()
+    if (!this._active) return
+    if (this.data.booting) {
+      if (event.code === 'Enter') { event.preventDefault(); this.endBoot() }
+      else if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(event.code)) event.preventDefault()
       return
     }
-    if (this._stage !== 'list') return
+    if (event.code === 'Backspace') {
+      if (this.back()) event.preventDefault()
+      return
+    }
     const step = ['ArrowDown','ArrowRight'].includes(event.code) ? 1 : ['ArrowUp','ArrowLeft'].includes(event.code) ? -1 : 0
-    if (step) { event.preventDefault(); this.move(step) }
+    if (event.code !== 'Enter' && !step) return
+    event.preventDefault()
+    if (this.data.voiceState || (this._running && this._stage !== 'home')) return
+    if (this._options?.length) {
+      if (!step) return this.choose(this._focus)
+      this._focus = (this._focus + step + this._options.length) % this._options.length
+      return this.drawMenu()
+    }
+    if (this._stage === 'list' && step) return this.move(step)
+    if (!step && this.data.primaryText) return this.primary()
   },
 }
 </script>
 
 <page>
-  <view class="screen">
-    <view class="head"><text class="brand">{{section === '信风提醒' ? section : '信风提醒 · ' + section}}</text><text wx:if="{{voiceEnabled}}" class="voice" bindtap="listen">{{voiceState || '说话'}}</text><text class="count">{{busy ? '读取中…' : counter}}</text></view>
-    <view class="card"><text class="subject">{{title}}</text><text class="detail">{{detail}}</text></view>
-    <view class="controls">
-      <text wx:if="{{primaryText}}" class="{{primaryText ? 'primary' : 'hidden'}}" bindtap="primary">{{primaryText}}</text>
-      <text wx:if="{{otherText}}" class="other" bindtap="secondary">{{otherText}}</text>
-      <text class="hint">{{hint}}</text>
+  <view class="stage">
+   <view class="{{booting ? 'boot' : 'hidden'}}" bindtap="endBoot">
+    <view class="boot-panel">
+      <view class="signal"><view class="{{signal === 0 ? 'ray bright' : 'ray'}}"></view><view class="{{signal === 1 ? 'ray mid bright' : 'ray mid'}}"></view><view class="{{signal === 2 ? 'ray short bright' : 'ray short'}}"></view></view>
+      <view class="boot-copy"><text class="boot-name">信风提醒</text><text class="boot-status">{{bootMessage}}</text></view>
     </view>
+    <text class="boot-skip">单击镜腿进入菜单</text>
+    <text class="signature">胜擎未来科技有限公司</text>
+   </view>
+   <view class="{{booting ? 'hidden' : 'screen'}}">
+    <view class="head"><text class="brand">{{section === '信风提醒' ? section : '信风提醒 · ' + section}}</text><text wx:if="{{voiceEnabled}}" class="voice" bindtap="listen">{{voiceState || '说话'}}</text><text class="count">{{busy ? '读取中…' : (counter || menuCounter)}}</text></view>
+    <view class="card"><text class="subject">{{title}}</text><text class="detail">{{detail}}</text></view>
+    <text wx:if="{{notice}}" class="notice">{{notice}}</text>
+    <view class="controls">
+      <text wx:for="{{options}}" wx:key="key" data-index="{{item.index}}" bindtap="tapOption" class="{{item.selected ? 'option selected' : 'option'}}">{{item.selected ? '› ' : ''}}{{item.label}}</text>
+      <text wx:if="{{!focusLabel && primaryText}}" class="{{!focusLabel && primaryText ? 'primary' : 'hidden'}}" bindtap="primary">{{primaryText}}</text>
+    </view>
+    <text class="hint">{{hint}}</text>
+   </view>
   </view>
 </page>
 
 <style>
 page { width:100%; height:100%; background-color:#000; color:#99ffac; }
+.stage,.boot { position:relative; width:100%; height:100%; }
+.boot { display:flex; flex-direction:column; justify-content:center; align-items:center; }
+.boot-panel { display:flex; flex-direction:row; align-items:center; }
+.signal { width:60px; margin-right:17px; display:flex; flex-direction:column; align-items:flex-end; }
+.ray { width:56px; height:4px; margin:4px 0; border-radius:2px; background-color:#346a43; }
+.mid { width:40px; }
+.short { width:24px; }
+.bright { background-color:#99ffac; }
+.boot-copy { display:flex; flex-direction:column; }
+.boot-name { font-size:28px; font-weight:bold; }
+.boot-status,.boot-skip,.signature { font-size:14px; color:#82c78c; }
+.boot-status { margin-top:6px; }
+.boot-skip { margin-top:18px; }
+.signature { position:absolute; bottom:14px; width:100%; text-align:center; font-size:12px; }
 .screen { width:100%; height:100%; box-sizing:border-box; padding:18px 24px; display:flex; flex-direction:column; justify-content:center; }
 .head,.controls { display:flex; flex-direction:row; align-items:center; }
 .head { justify-content:space-between; padding-bottom:8px; border-bottom:1px solid #396741; }
@@ -499,11 +730,16 @@ page { width:100%; height:100%; background-color:#000; color:#99ffac; }
 .card { margin:12px 0; display:flex; flex-direction:column; }
 .subject { font-size:27px; font-weight:700; line-height:32px; max-height:96px; overflow:hidden; }
 .detail { font-size:16px; margin-top:6px; }
-.primary,.other { font-size:15px; padding:3px 8px; margin-right:8px; }
+.primary,.option { font-size:15px; padding:3px 8px; margin-right:8px; }
 .hidden { display:none; }
+.selected { font-weight:700; border:1px solid #99ffac; border-radius:6px; }
 .primary { border:1px solid #99ffac; border-radius:6px; }
-.hint { font-size:13px; flex:1; }
+.hint { font-size:13px; margin-top:4px; }
+.notice { font-size:13px; line-height:16px; max-height:16px; overflow:hidden; }
 @media (max-height:200px) {
+  .boot-name { font-size:22px; }
+  .boot-skip { margin-top:5px; }
+  .signature { bottom:3px; }
   .screen { padding:3px 14px; }
   .head { padding-bottom:2px; }
   .brand { font-size:15px; }
@@ -511,7 +747,7 @@ page { width:100%; height:100%; background-color:#000; color:#99ffac; }
   .subject { font-size:20px; line-height:22px; max-height:44px; }
   .detail { font-size:14px; margin-top:1px; }
   .controls { min-height:22px; }
-  .primary,.other { font-size:13px; padding:1px 5px; }
+  .primary,.option { font-size:13px; padding:1px 5px; }
   .hint { font-size:12px; }
 }
 </style>

@@ -199,3 +199,68 @@ test('Ink finishes a terminal handshake without clearing an unallocated timer', 
   assert.equal((await result).protocol, 'tradewind-reminders-v1')
   assert.equal(closed, true)
 })
+
+test('without Web Crypto the SDK still receives a probe and commands in the same session', async t => {
+  const { createWorkflowInvoker, newLocalId } = await import('./src/lib/workflow.js')
+  const originalCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto')
+  Object.defineProperty(globalThis, 'crypto', { configurable: true, value: undefined })
+  t.after(() => {
+    if (originalCrypto) Object.defineProperty(globalThis, 'crypto', originalCrypto)
+    else delete globalThis.crypto
+  })
+  const ids = []
+  const api = { agent: { invokeAgentApi({ body }) {
+    ids.push(body.conversation_id)
+    const stream = { close() {} }
+    queueMicrotask(() => {
+      const reply = body.question === '查询' ? { protocol: 'tradewind-reminders-v1' } : { items: [], nextCursor: '' }
+      stream.onmessage({ type: 'end', data: { message: { content: JSON.stringify(reply) } } })
+    })
+    return stream
+  } } }
+  const current = () => true
+  const invoke = createWorkflowInvoker(api, 'test', current)
+  await invoke('list', {})
+  await invoke('list', {})
+  assert.ok(ids[0])
+  assert.deepEqual(ids.slice(0, 3), Array(3).fill(ids[0]))
+  const reopenedSession = newLocalId()
+  const next = createWorkflowInvoker(api, 'test', current, reopenedSession)
+  await next('list', {})
+  assert.notEqual(reopenedSession, ids[0])
+  assert.deepEqual(ids.slice(3), [reopenedSession, reopenedSession])
+})
+
+test('alternative host workflow output retains a valid response before an empty terminal event', async () => {
+  const result = { protocol: 'tradewind-reminders-v1' }
+  const reply = 'TRADEWIND_RESULT\n' + JSON.stringify(result)
+  for (const frame of [
+    { output: reply }, { data: { output: reply } },
+    { message: { metadata: { response_json: reply } } }, { message: { metadata: { data: { reply } } } },
+  ]) {
+    const stream = { close() {} }
+    const pending = invokeTool({ agent: { invokeAgentApi: () => stream } }, 'test', 'probe', {})
+    stream.onmessage({ type: 'inProgress', data: JSON.stringify({ ...frame, step: 'action', status: 'tool_call_finish' }) })
+    stream.onmessage({ type: 'end', data: JSON.stringify({ step: 'action', status: 'finish' }) })
+    assert.deepEqual(await pending, result)
+  }
+})
+
+test('native SSE and SDK errors expose only known diagnostic categories', async t => {
+  const logs = []
+  t.mock.method(console, 'warn', line => logs.push(line))
+  for (const [text, category] of [
+    ['未授权', 'workflow_auth_required'], ['agent not found','workflow_not_visible'],
+    ['未发布', 'workflow_unpublished'], ['network error','workflow_disconnected'], ['其它错误', 'workflow_error'],
+  ]) {
+    const stream = { close() {} }
+    const pending = invokeTool({ agent: { invokeAgentApi: () => stream } }, 'private-bot', 'probe', {})
+    stream.onmessage({ type: 'error', data: JSON.stringify({ message: { content: text + ' private-value' } }) })
+    await assert.rejects(pending, { message: category })
+    assert.ok(logs.at(-1).endsWith(category + ' frames=1 last=error'))
+  }
+  await assert.rejects(invokeTool({}, 'private-bot', 'probe', {}), { message: 'workflow_unavailable' })
+  await assert.rejects(invokeTool({ agent: { invokeAgentApi() { throw Error('private-value') } } }, 'private-bot', 'probe', {}),
+    { message: 'workflow_disconnected' })
+  assert.doesNotMatch(logs.join('\n'), /private-bot|private-value/)
+})
