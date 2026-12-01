@@ -24,6 +24,8 @@ import { listReminders, viewReminders, findReminders, cancelReminder, statusText
 
 const names = { pending: '待提醒', history: '提醒记录', overdue: '已到点', all: '全部提醒', matches: '选择提醒' }
 const errors = {
+  open_service_timeout: '连接 Rokid 账号服务超时，请重试。',
+  account_profile_timeout: '读取 Rokid 账号超时，请重试。',
   workflow_mismatch: '工作流回包不完整，请检查对应分支。',
   workflow_timeout: '暂未收到工作流回复，请重试。',
   incompatible_workflow: '工作流版本不匹配，请重新绑定新版工作流。',
@@ -57,6 +59,15 @@ function say(text) {
       speechSynthesis.speak(new SpeechSynthesisUtterance(text), 'immediate')
     } else wx.speech?.playTTS?.(text)
   } catch {}
+}
+async function accountStep(work, timeoutError) {
+  let timer
+  try {
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Error(timeoutError)), 12000)
+    })
+    return await Promise.race([work, deadline])
+  } finally { clearTimeout(timer) }
 }
 function recent(key) {
   const ctx = wx.getStorageSync(key)
@@ -98,7 +109,7 @@ export default {
   async run(query = {}, selected = null) {
     if (this._running || !this._active) return
     if (this.data.voiceState) this.stopVoice()
-    const epoch = ++this._epoch
+    const epoch = this._epoch = (this._epoch || 0) + 1
     const current = () => this._active && this._epoch === epoch
     const action = query.action || (query.content || query.sendAt || query.delaySeconds != null ? 'create' : 'upcoming')
     this._running = true
@@ -118,8 +129,11 @@ export default {
         this.card('setup', '请先绑定新版工作流', '绑定支持查询和取消的新版工作流后，在本地配置启用 reminderWorkflowReady。')
         return
       }
-      const api = await createOpenAPI()
-      const profile = await api.account.getProfile()
+      this.card('loading', '正在连接 Rokid 账号服务…')
+      const api = await accountStep(createOpenAPI(), 'open_service_timeout')
+      if (!current()) return
+      this.card('loading', '正在读取 Rokid 账号…')
+      const profile = await accountStep(api.account.getProfile(), 'account_profile_timeout')
       const account = profile?.data || profile
       if (!current()) return
       if (debugProfile) {
@@ -140,6 +154,7 @@ export default {
         wx.removeStorageSync(stateKey)
         wx.setStorageSync(actorKey, accountId)
       }
+      this.card('loading', '正在连接提醒工作流…')
       const invoke = createWorkflowInvoker(api, workflowAgentId, current)
       const ctx = { key, stateKey, accountId, invoke, current }
       if (action === 'resume') {

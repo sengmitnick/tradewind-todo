@@ -49,7 +49,8 @@ export function invokeTool(api, botId, op, payload) {
       if (done) return
       done = true
       clearTimeout(timer)
-      clearTimeout(endTimer)
+      // Ink rejects an undefined handle when the final frame arrives immediately.
+      if (endTimer != null) clearTimeout(endTimer)
       try { stream.close() } catch {}
       if (error) reject(new Error(error))
       else resolve(value)

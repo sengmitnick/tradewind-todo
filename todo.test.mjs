@@ -182,3 +182,20 @@ test('the earlier workflow echo cannot authorize a structured command', async ()
   await assert.rejects(invoke('cancel', { id: 'selected' }), /workflow_empty_reply/)
   assert.deepEqual(questions, ['查询'])
 })
+
+
+test('Ink finishes a terminal handshake without clearing an unallocated timer', async t => {
+  const clear = globalThis.clearTimeout
+  t.mock.method(globalThis, 'clearTimeout', handle => {
+    assert.notEqual(handle, undefined)
+    clear(handle)
+  })
+  let closed = false
+  const stream = { close() { closed = true } }
+  const api = { agent: { invokeAgentApi: () => stream } }
+  const result = invokeTool(api, 'workflow', 'probe', {})
+  stream.onmessage({ type: 'end', data: { step: 'content', status: 'finish',
+    message: { content: JSON.stringify({ protocol: 'tradewind-reminders-v1' }) } } })
+  assert.equal((await result).protocol, 'tradewind-reminders-v1')
+  assert.equal(closed, true)
+})
