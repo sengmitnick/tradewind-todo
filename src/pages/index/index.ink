@@ -2,7 +2,7 @@
 {
   "navigationBarTitleText": "信风提醒",
   "target": "_blank",
-  "description": "打开信风提醒的全屏首页。用户可以滑动镜腿、单击选择，也可以说出要创建、查询或取消的提醒。",
+  "description": "打开信风提醒全屏首页。用语音创建、查询或取消提醒，镜腿可浏览列表和详情。",
   "schema": {"data": {"type": "object", "properties": {
     "action": {"type":"string","enum":["create","upcoming","history","overdue","all","read","next","previous","cancel","confirmCancel","dismiss","retry","abandonRetry"],"description":"创建提醒、查询待提醒、查看提醒记录、查看已经到点、查看全部、按序号朗读、读下一条、读上一条、选择要取消的提醒、明确确认取消、放弃取消、重试上次创建或明确放弃原预约的本机重试。只在用户明确说确认取消时传 confirmCancel。"},
     "content": {"type":"string","description":"创建的提醒原文，或取消时用户说的事项关键词。只传入用户提供的文字。"},
@@ -24,9 +24,23 @@ import { recognizeSpeech, parseSpeech } from '../../lib/voice.js'
 import { listReminders, viewReminders, findReminders, cancelReminder, statusText } from '../../lib/reminders.js'
 
 const mainMenu = [
-  ['new','新建提醒'], ['upcoming','待提醒'], ['history','提醒记录'], ['overdue','已到点'], ['all','全部提醒'],
+  ['upcoming','待提醒'], ['history','提醒记录'], ['overdue','已到点'], ['all','全部提醒'],
 ]
-const durations = [1, 5, 10, 30]
+const hostActions = {
+  '打开信风提醒': 'home', '进入信风提醒': 'home', '创建提醒': 'create', '新建提醒': 'create',
+  '待提醒': 'upcoming', '查看待提醒': 'upcoming', '查看列表': 'upcoming',
+  '全部提醒': 'all', '提醒记录': 'history', '已到点': 'overdue', '过期提醒': 'overdue',
+  '取消提醒': 'cancel', '确认取消': 'confirmCancel', '重试原预约': 'retry',
+}
+function launchCommand(query) {
+  const input = {}
+  for (const key of ['action','content','delaySeconds','sendAt','date','index']) {
+    if (query?.[key] != null && query[key] !== '') input[key] = query[key]
+  }
+  if (Object.prototype.hasOwnProperty.call(hostActions, input.action)) input.action = hostActions[input.action]
+  if (!input.action && !input.content && !input.sendAt && input.delaySeconds == null) input.action = 'home'
+  return input
+}
 const selectHint = '前后滑动选择 · 单击打开 · 双击返回'
 const names = { pending: '待提醒', history: '提醒记录', overdue: '已到点', all: '全部提醒', matches: '选择提醒' }
 const errors = {
@@ -97,11 +111,11 @@ function remember(session, data) {
 
 export default {
   data: { section: '信风提醒', counter: '', title: '正在读取提醒…', detail: '', hint: '', primaryText: '', otherText: '', focusLabel: '', previousChoice: '', nextChoice: '', busy: false,
-    booting: true, bootMessage: '正在启动…', signal: 0 },
+    booting: true, signal: 0 },
   onLoad(query = {}) {
     this._sessionAccount = null
     this._conversation = null
-    this._command = Object.keys(query).length ? query : { action: 'home' }
+    this._command = launchCommand(query)
     this._epoch = 0
     const configured = !debugProfile && Boolean(workflowAgentId) && workflowReady
     this.setData({ voiceEnabled: configured, booting: configured && this._command.action === 'home' })
@@ -115,7 +129,7 @@ export default {
     }
     const query = this._command || { action: this._isHome ? 'home' : 'resume' }
     this._command = null
-    this.run(query)
+    this.run(query, null, query.action !== 'home' && query.action !== 'resume')
   },
   onHide() { this.suspend() },
   onUnload() { this.suspend() },
@@ -133,7 +147,6 @@ export default {
     this._running = false
     this.stopVoice()
     this._rows = []
-    this._repeat = null
     this._options = []
     this.setData({ previousChoice: '', nextChoice: '', focusLabel: '', section: '信风提醒', counter: '', title: '正在读取提醒…', detail: '', hint: '', primaryText: '', otherText: '', busy: false })
   },
@@ -163,48 +176,31 @@ export default {
     })
   },
   showHome(title, detail, focus = 0) {
-    this.card('home', title, detail, '', '', '前后滑动选择 · 单击打开 · 双击退出')
+    this.card('home', title, detail, '', '', '语音新建 · 滑动浏览 · 单击查看')
     this.menu(mainMenu, focus)
-  },
-  showNew() {
-    this._repeat = null
-    this.card('new', '新建提醒', '可设置计时，或说出事项和时间。', '', '', selectHint)
-    this.menu([['timer','计时提醒'], ['speak','语音自定义']])
-  },
-  showDurations(focus = 0) {
-    this.card('duration', this._repeat?.content || '计时提醒', '多久以后提醒你？', '', '', selectHint)
-    this.menu(durations.map(n => [n, n + '分钟后']), focus)
-  },
-  reviewTimer(minutes) {
-    this._minutes = minutes
-    const content = this._repeat?.content || minutes + '分钟计时结束'
-    this.card('review', content, '确认后 ' + minutes + ' 分钟提醒', '', '', selectHint, '创建提醒')
-    this.menu([['submit','确认创建'], ['timing','重新选时间']])
   },
   showDetail() {
     const row = this._rows?.[this._position]
-    if (!row) return this.run({action: 'home'})
+    if (!row) return this.navigate({action: 'home'})
     this.card('detail', row.content, clock(row.sendAt) + ' · ' + statusText(row), '', '', selectHint, '提醒详情')
-    const options = [['repeat','再提醒一次']]
+    const options = [['list','返回列表']]
     if (row.canCancel) options.push(['cancel','取消这条'])
-    options.push(['list','返回列表'])
     this.menu(options)
   },
-  showConnection(stageText) {
-    if (this.data.booting) this.setData({ bootMessage: stageText })
-    if (this._stage === 'home') this.setData({ detail: stageText })
-    else this.card('loading', stageText)
+  navigate(query, selected = null) {
+    return this.run(query, selected, false)
   },
-  async run(query = {}, selected = null) {
+  async run(query = {}, selected = null, spoken = true) {
     if (this._running || !this._active) return
     if (this.data.voiceState) this.stopVoice()
     const epoch = this._epoch = (this._epoch || 0) + 1
     const current = () => this._active && this._epoch === epoch
-    const action = query.action || (query.content || query.sendAt || query.delaySeconds != null ? 'create' : 'upcoming')
+    const requested = query.action || (query.content || query.sendAt || query.delaySeconds != null ? 'create' : 'upcoming')
+    const action = !spoken && (requested === 'create' || requested === 'retry') ? 'home' : requested
     this._running = true
     this._isHome = action === 'home'
-    if (action === 'home') this.showHome('我的提醒', '正在读取待提醒…')
-    else this.card('loading', '正在读取提醒…')
+    if (action === 'home') this.showHome('我的提醒', '')
+    else this.card('loading', '请稍候…')
     this.setData({ busy: true })
     this._lastAction = query
     this._lastSelection = selected
@@ -222,11 +218,9 @@ export default {
         this.card('setup', '请先绑定新版工作流', '绑定支持查询和取消的新版工作流后，在本地配置启用 reminderWorkflowReady。')
         return
       }
-      this.showConnection('正在连接 Rokid 账号服务…')
       const api = await accountStep(createOpenAPI(), 'open_service_timeout')
       if (!current()) return
       stage = 'profile'
-      this.showConnection('正在读取 Rokid 账号…')
       const profile = await accountStep(api.account.getProfile(), 'account_profile_timeout')
       const account = profile?.data || profile
       if (!current()) return
@@ -243,7 +237,6 @@ export default {
       const accountId = account.accountId
       stage = 'session'
       const session = reminderSession(workflowAgentId, accountId)
-      this.showConnection('正在连接提醒工作流…')
       if (this._sessionAccount !== accountId || !this._conversation) {
         this._sessionAccount = accountId
         this._conversation = newLocalId().replace(/-/g, '').slice(0, 32)
@@ -256,14 +249,13 @@ export default {
         stage = 'display'
         return reply
       }
-      const ctx = { session, accountId, invoke, current }
+      const ctx = { session, accountId, invoke, current, say: text => { if (spoken) say(text) } }
       this._account = accountId
       if (action === 'home') {
         const rows = await listReminders({accountId, invoke})
         if (!current()) return
         const pending = viewReminders(rows, 'pending')
         const first = pending[0]
-        this._repeat = null
         this._view = 'pending'
         this._day = ''
         this._isHome = true
@@ -272,16 +264,6 @@ export default {
           first ? '最近一条 · ' + clock(first.sendAt) + ' · 共 ' + pending.length + ' 条' : '', this._focus)
         console.info('[信风提醒] home list ready')
         return
-      }
-      if (action === 'create' && selected) {
-        if (selected.accountId && selected.accountId !== accountId) throw Error('当前账号已切换，请重新选择提醒。')
-        if (selected.id) {
-          const rows = await listReminders({accountId, invoke})
-          if (!current()) return
-          if (!rows.some(row => row.id === selected.id && row.content === query.content)) {
-            throw Error('原提醒已改变，请刷新列表后重新选择。')
-          }
-        }
       }
       if (action === 'resume') {
         const context = recent(session)
@@ -319,13 +301,16 @@ export default {
         return
       }
       const retryCreate = this._stage === 'submitting'
-      this.card(retryCreate ? 'retry' : 'error', hint, '', '重试', '查看提醒')
-      say(hint)
+      if (retryCreate) this.card('retry', hint, '', '查看提醒', '', '说「重试原预约」可继续。')
+      else if (action === 'create' || action === 'retry') this.card('rejected', hint, '', '查看提醒')
+      else this.card('error', hint, '', '重试', '查看提醒')
+      if (spoken) say(hint)
     } finally {
       if (current()) {
         this.endBoot()
         this._running = false
         this.setData({ busy: false })
+        if (spoken && this._stage === 'draft') this.listen()
       }
     }
   },
@@ -334,12 +319,12 @@ export default {
     if (task?.reminderId) task = null
     if (hasPendingTicket(task)) {
       this.card('legacy', '旧版预约待核对', task.content, '查看记录', '放弃原重试', '核对后可说「放弃上次重试」。')
-      say('旧版预约可能已经发出。请先查看提醒记录，核对后可说放弃上次重试。')
+      ctx.say('旧版预约可能已经发出。请先查看提醒记录，核对后可说放弃上次重试。')
       return
     }
     if (action === 'create' && task) {
-      this.card('retry', '上次预约待确认', task.content, '重试原预约', '查看提醒', '也可核对后说「放弃上次重试」。')
-      say('上次预约结果待确认，请说重试，或查看提醒后说放弃上次重试。')
+      this.card('retry', '上次预约待确认', task.content, '查看提醒', '', '说「重试原预约」可继续。')
+      ctx.say('上次预约结果待确认，请说重试，或查看提醒后说放弃上次重试。')
       return
     }
     if (action === 'retry' && !task) return await this.loadList(ctx, 'pending', '', '本次打开没有待重试的预约，可查看已有提醒。')
@@ -362,8 +347,7 @@ export default {
       if (!content || !sendAt) {
         remember(ctx.session, { draft: { content, sendAt } })
         const question = !content ? '需要提醒你什么？' : '什么时候提醒你？'
-        this.card('draft', question, content || (sendAt ? clock(sendAt) : ''), '说话', '查看提醒', '请用语音补充。', '创建提醒')
-        say(question)
+        this.card('draft', question, content || (sendAt ? clock(sendAt) : ''), '', '', '', '创建提醒')
         return
       }
       remember(ctx.session, {})
@@ -382,14 +366,14 @@ export default {
         if (!ctx.current()) return
         const message = errors[error.message] || '工作流拒绝了本次预约。'
         this.card('rejected', message, task.content, '查看提醒', '', '可以重新说出提醒。')
-        say(message)
+        ctx.say(message)
         return
       }
       throw error
     }
     if (!ctx.current()) return
     const message = '已设好，' + clock(confirmed.sendAt) + '提醒你' + confirmed.content + '。'
-    say(message)
+    ctx.say(message)
     await this.refreshAfterChange(ctx, 'pending', '已预约', confirmed.content, confirmed.reminderId)
   },
   async refreshAfterChange(ctx, view, title, content, focusId) {
@@ -408,8 +392,8 @@ export default {
     if (quiet) return
     const lead = notice || (day ? day + '的' : '') + names[view]
     const first = items[0]
-    say(first ? lead + '，共' + items.length + '条。' + clock(first.sendAt) + '，' + first.content +
-      (view === 'pending' ? '' : '，' + statusText(first)) + (items.length > 1 ? '。可以说下一条。' : '') : lead + '，没有记录。')
+    ctx.say(first ? lead + '，共' + items.length + '条。' + clock(first.sendAt) + '，' + first.content +
+      (view === 'pending' ? '' : '，' + statusText(first)) : lead + '，没有记录。')
   },
   async readRow(ctx, action, index) {
     const previous = recent(ctx.session)
@@ -427,7 +411,7 @@ export default {
     this._view = previous.view === 'matches' ? 'pending' : previous.view || 'pending'
     this._day = previous.day || ''
     this.present(ctx, snapshot, previous.view || 'pending', notice, selected.id)
-    say(notice || '第' + (pos + 1) + '条，' + clock(selected.sendAt) + '，' + selected.content + '，' + statusText(selected))
+    ctx.say(notice || '第' + (pos + 1) + '条，' + clock(selected.sendAt) + '，' + selected.content + '，' + statusText(selected))
   },
   present(ctx, items, view, notice = '', focusId) {
     this._rows = items
@@ -447,7 +431,7 @@ export default {
     if (!row) {
       const title = group === 'pending' ? '当前没有待提醒事项' : '没有符合条件的提醒'
       this.card('list', title, this._notice || '', '', '', selectHint, section)
-      this.menu([['home','返回首页'], ['new','新建提醒']])
+      this.menu([['home','返回首页']])
       return
     }
     const counter = (this._position + 1) + ' / ' + this._rows.length
@@ -463,7 +447,7 @@ export default {
     if (selected && (selected.accountId !== ctx.accountId ||
         (action === 'confirmCancel' && selected.id !== snapshot.cancelId))) {
       this.present(ctx, viewReminders(rows, 'pending'), 'pending', '列表已改变，请重新选择提醒。')
-      say('列表已改变，请重新选择提醒。')
+      ctx.say('列表已改变，请重新选择提醒。')
       return
     }
     if (action === 'resumeSelection') {
@@ -475,7 +459,7 @@ export default {
       const row = rows.find(r => r.id === snapshot.cancelId)
       if (!row?.canCancel) {
         const notice = row ? '这条提醒当前为' + statusText(row) + '。' : '没有待确认的取消操作。'
-        say(notice)
+        ctx.say(notice)
         return this.present(ctx, viewReminders(rows, 'pending'), 'pending', notice)
       }
       if (action === 'resumeCancel') return this.askCancel(ctx, row)
@@ -484,12 +468,12 @@ export default {
         if (!ctx.current()) return
         if (error?.message !== 'cannot_cancel' && error?.message !== 'reminder_not_found') throw error
         remember(ctx.session, {})
-        say('提醒状态已改变，请查看最新记录。')
+        ctx.say('提醒状态已改变，请查看最新记录。')
         return await this.refreshAfterChange(ctx, 'history', '提醒状态已改变', row.content)
       }
       if (!ctx.current()) return
       remember(ctx.session, {})
-      say('已取消，' + row.content + '。')
+      ctx.say('已取消，' + row.content + '。')
       return await this.refreshAfterChange(ctx, 'pending', '已取消 · ' + row.content, row.content)
     }
     let matches
@@ -499,7 +483,7 @@ export default {
       const row = id && rows.find(r => r.id === id)
       if (!row) {
         this.present(ctx, viewReminders(rows, 'pending'), 'pending', '请重新选择要取消的提醒。')
-        say('这个序号已失效，请从最新的列表中重新选择。')
+        ctx.say('这个序号已失效，请从最新的列表中重新选择。')
         return
       }
       const day = localDay(query.date)
@@ -514,11 +498,11 @@ export default {
     if (matches.length !== 1 || !matches[0].canCancel) {
       if (matches.length > 1) {
         this.present(ctx, matches, 'matches', '说「第一条」或滑动后单击。')
-        say('找到' + matches.length + '条，请选择。' + matches.slice(0,2).map((r,i) => '第' + (i+1) + '条，' + clock(r.sendAt) + '，' + r.content).join('。'))
+        ctx.say('找到' + matches.length + '条，请选择。' + matches.slice(0,2).map((r,i) => '第' + (i+1) + '条，' + clock(r.sendAt) + '，' + r.content).join('。'))
       } else {
         const notice = '没有匹配的可取消提醒。'
         this.present(ctx, viewReminders(rows, 'pending'), 'pending', notice)
-        say(notice)
+        ctx.say(notice)
       }
       return
     }
@@ -529,32 +513,31 @@ export default {
     remember(ctx.session, { cancelId: row.id })
     this.card('confirm', row.content, clock(row.sendAt), '确认取消', '保留提醒', selectHint, '取消这条提醒？')
     this.menu([['secondary','保留提醒'], ['primary','确认取消']])
-    say('确认取消' + clock(row.sendAt) + '的' + row.content + '吗？')
+    ctx.say('确认取消' + clock(row.sendAt) + '的' + row.content + '吗？')
   },
   primary() {
     if (this._running) return
-    if (this._stage === 'legacy') return this.run({ action: 'all' })
-    if (this._stage === 'rejected') return this.run({ action: 'upcoming' })
-    if (this._stage === 'confirm') return this.run({ action: 'confirmCancel' }, this._shownCancel)
-    if (this._stage === 'retry') return this.run({ action: 'retry' })
-    if (this._stage === 'debug') return this.run({ action: 'profile' })
-    if (this._stage === 'error') return this.run(this._lastAction, this._lastSelection)
-    if (this._stage === 'draft') return this.listen()
+    if (this._stage === 'legacy') return this.navigate({ action: 'all' })
+    if (this._stage === 'rejected') return this.navigate({ action: 'upcoming' })
+    if (this._stage === 'confirm') return this.navigate({ action: 'confirmCancel' }, this._shownCancel)
+    if (this._stage === 'retry') return this.navigate({ action: 'all' })
+    if (this._stage === 'debug') return this.navigate({ action: 'profile' })
+    if (this._stage === 'error') return this.navigate(this._lastAction, this._lastSelection)
     if (this._stage === 'list') {
       if (this._group !== 'matches') return this.showDetail()
       return this.selectCancellation()
     }
-    return this.run({ action: this._view === 'pending' ? 'upcoming' : this._view, date: this._day })
+    return this.navigate({ action: this._view === 'pending' ? 'upcoming' : this._view, date: this._day })
   },
   secondary() {
-    if (this._stage === 'legacy') return this.run({ action: 'abandonRetry' })
-    if (this._stage === 'confirm') return this.run({ action: 'dismiss' })
-    return this.run({ action: this.data.otherText === '提醒记录' ? 'history' : 'upcoming' })
+    if (this._stage === 'legacy') return this.navigate({ action: 'abandonRetry' })
+    if (this._stage === 'confirm') return this.navigate({ action: 'dismiss' })
+    return this.navigate({ action: this.data.otherText === '提醒记录' ? 'history' : 'upcoming' })
   },
   selectCancellation() {
     const row = this._rows[this._position]
     if (row?.canCancel) {
-      return this.run({action: 'cancel', index: this._position + 1}, {id: row.id, accountId: this._rowAccount})
+      return this.navigate({action: 'cancel', index: this._position + 1}, {id: row.id, accountId: this._rowAccount})
     }
   },
   releaseHomeRead() {
@@ -572,25 +555,11 @@ export default {
     this.releaseHomeRead()
     if (this._running) return
     switch (key) {
-      case 'new': return this.showNew()
-      case 'timer': return this.showDurations()
-      case 'speak': return this.listen()
-      case 'repeat':
-        this._repeat = this._rows[this._position]
-        return this.showDurations()
-      case 'timing': return this.showDurations(durations.indexOf(this._minutes))
-      case 'submit': {
-        const source = this._repeat
-        const minutes = this._minutes
-        return this.run({action: 'create', content: source?.content || minutes + '分钟计时结束',
-          sendAt: new Date(Date.now() + minutes * 60000).toISOString()},
-          {id: source?.id, accountId: source ? this._rowAccount : this._account})
-      }
       case 'cancel': return this.selectCancellation()
       case 'list': return this.showRow()
       case 'primary': return this.primary()
       case 'secondary': return this.secondary()
-      default: return typeof key === 'number' ? this.reviewTimer(key) : this.run({action: key})
+      default: return this.navigate({action: key})
     }
   },
   tapOption(event) {
@@ -607,15 +576,13 @@ export default {
       }
       this._epoch++
       this._running = false
-      this.run({action: 'home'})
+      this.navigate({action: 'home'})
       return true
     }
     switch (this._stage) {
-      case 'review': this.showDurations(durations.indexOf(this._minutes)); break
-      case 'duration': this._repeat ? this.showDetail() : this.showNew(); break
       case 'detail': this.showRow(); break
-      case 'confirm': this.run({ action: 'dismiss' }); break
-      default: this.run({ action: 'home' })
+      case 'confirm': this.navigate({ action: 'dismiss' }); break
+      default: this.navigate({ action: 'home' })
     }
     return true
   },
@@ -647,11 +614,11 @@ export default {
       this.setData({ hint: message })
       say(message)
     }
-    this.setData({ voiceState: '请说…' })
+    this.setData({ voiceState: '聆听中', hint: '' })
     try {
       this._stopMic = recognizeSpeech(async text => {
         this._stopMic = null
-        this.setData({ voiceState: '识别中…' })
+        this.setData({ voiceState: '识别中' })
         try {
           const screen = this._stage === 'list' ? this._group : this._stage
           const command = await parseSpeech(text, screen, { current, onSession: session => {
@@ -667,7 +634,19 @@ export default {
       }, fail)
     } catch (error) { fail(error.message) }
   },
-  onVoiceWakeup() { this.listen() },
+  onVoiceWakeup(event) {
+    if (!this._active || !this.data.voiceEnabled) return
+    if (this._stopMic) {
+      event?.preventDefault?.()
+      this._stopMic.refresh?.()
+      return
+    }
+    this.releaseHomeRead()
+    if (this._running || this.data.voiceState) return
+    event?.preventDefault?.()
+    this.endBoot()
+    this.listen()
+  },
   onKeyUp(event) {
     if (!this._active) return
     if (this.data.booting) {
@@ -699,13 +678,12 @@ export default {
    <view class="{{booting ? 'boot' : 'hidden'}}" bindtap="endBoot">
     <view class="boot-panel">
       <view class="signal"><view class="{{signal === 0 ? 'ray bright' : 'ray'}}"></view><view class="{{signal === 1 ? 'ray mid bright' : 'ray mid'}}"></view><view class="{{signal === 2 ? 'ray short bright' : 'ray short'}}"></view></view>
-      <view class="boot-copy"><text class="boot-name">信风提醒</text><text class="boot-status">{{bootMessage}}</text></view>
+      <view class="boot-copy"><text class="boot-name">信风提醒</text></view>
     </view>
-    <text class="boot-skip">单击镜腿进入菜单</text>
     <text class="signature">胜擎未来科技有限公司</text>
    </view>
    <view class="{{booting ? 'hidden' : 'screen'}}">
-    <view class="head"><text class="brand">{{section === '信风提醒' ? section : '信风提醒 · ' + section}}</text><text class="{{voiceEnabled ? 'voice' : 'hidden'}}" bindtap="listen">{{voiceState || '说话'}}</text><text class="count">{{busy ? '读取中…' : (counter || menuCounter)}}</text></view>
+    <view class="head"><text class="brand">{{section === '信风提醒' ? section : '信风提醒 · ' + section}}</text><text class="{{voiceState ? 'voice' : 'hidden'}}">{{voiceState}}</text><text class="count">{{counter || menuCounter}}</text></view>
     <view class="card"><text class="subject">{{title}}</text><text class="detail">{{detail}}</text></view>
     <text class="{{notice ? 'notice' : 'hidden'}}">{{notice}}</text>
     <view class="controls">
@@ -731,10 +709,7 @@ page { width:100%; height:100%; background-color:#000; color:#99ffac; }
 .bright { background-color:#99ffac; }
 .boot-copy { display:flex; flex-direction:column; }
 .boot-name { font-size:28px; font-weight:bold; }
-.boot-status,.boot-skip,.signature { font-size:14px; color:#82c78c; }
-.boot-status { margin-top:6px; }
-.boot-skip { margin-top:18px; }
-.signature { position:absolute; bottom:14px; width:100%; text-align:center; font-size:12px; }
+.signature { color:#82c78c; position:absolute; bottom:14px; width:100%; text-align:center; font-size:12px; }
 .screen { width:100%; height:100%; box-sizing:border-box; padding:18px 24px; display:flex; flex-direction:column; justify-content:center; }
 .head,.controls { display:flex; flex-direction:row; align-items:center; }
 .head { justify-content:space-between; padding-bottom:8px; border-bottom:1px solid #396741; }
@@ -753,7 +728,6 @@ page { width:100%; height:100%; background-color:#000; color:#99ffac; }
 .notice { font-size:13px; line-height:16px; max-height:16px; overflow:hidden; }
 @media (max-height:200px) {
   .boot-name { font-size:22px; }
-  .boot-skip { margin-top:5px; }
   .signature { bottom:3px; }
   .screen { padding:3px 14px; }
   .head { padding-bottom:2px; }

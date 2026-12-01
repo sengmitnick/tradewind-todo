@@ -9,6 +9,13 @@ const deviceUrl = 'data:text/javascript,' + encodeURIComponent(`
   export const device = {};
   export default device;
   export const createOpenAPI = () => device.api;
+  export class SpeechRecognition {
+    constructor() { return new globalThis.SpeechRecognition(); }
+  }
+  export const LanguageModel = {
+    availability: (...args) => globalThis.LanguageModel.availability(...args),
+    create: (...args) => globalThis.LanguageModel.create(...args)
+  };
   export const workflowAgentId = 'test-workflow';
   export let workflowReady = true;
   export function setWorkflowReady(value) { workflowReady = value; }
@@ -17,7 +24,7 @@ const deviceUrl = 'data:text/javascript,' + encodeURIComponent(`
 const { device, setWorkflowReady } = await import(deviceUrl)
 const hooks = registerHooks({
   resolve(specifier, context, next) {
-    const deviceModule = specifier === 'wx' || specifier === 'open'
+    const deviceModule = ['wx', 'open', 'speech', 'language-model'].includes(specifier)
     if (deviceModule || (context.parentURL === pageUrl && specifier === '../../lib/config.js')) {
       return { url: deviceUrl, shortCircuit: true }
     }
@@ -36,6 +43,7 @@ try { definition = (await import(pageUrl)).default } finally { hooks.deregister(
 const future = minutes => new Date(Date.now() + minutes * 60000).toISOString()
 
 const nativeStorageCalls = []
+const openDevices = new Set()
 function unsupportedStorage(method) {
   return () => {
     nativeStorageCalls.push(method)
@@ -44,6 +52,8 @@ function unsupportedStorage(method) {
 }
 
 afterEach(() => {
+  for (const close of openDevices) close()
+  openDevices.clear()
   delete globalThis.getApp
   assert.deepEqual(nativeStorageCalls.splice(0), [], 'page actions must never access native storage')
 })
@@ -146,6 +156,7 @@ function glasses() {
     previousPage?.onUnload()
     previousPage = null
   }
+  openDevices.add(closePage)
 
   function coldStart(query) {
     closePage()
@@ -196,50 +207,147 @@ test('voice creation submits the spoken content and time, and incomplete turns p
   assert.equal(app.rows.size, 3)
 })
 
-test('waking an open glasses page sends a final microphone transcript through the intent parser and schedules it', async t => {
-  let mic, microphoneClosed = false, modelClosed = false, utterance
-  const speech = Object.getOwnPropertyDescriptor(globalThis, 'SpeechRecognition')
-  const model = Object.getOwnPropertyDescriptor(globalThis, 'LanguageModel')
+async function until(check, message) {
+  const deadline = Date.now() + 3000
+  while (!check() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.ok(check(), message)
+}
+
+function voiceHost(t, toolsByUtterance = {}) {
+  const microphones = []
+  const heard = []
+  const models = []
+  class Recognition {
+    start() { microphones.push(this) }
+    stop() { this.onend?.() }
+    abort() { this.aborted = true }
+    result(segments) {
+      this.onresult?.({ resultIndex: 0, results: segments.map(([transcript, isFinal]) =>
+        Object.assign([{ transcript }], { isFinal })) })
+    }
+    say(text) {
+      this.result([[text, true]])
+      this.onend?.()
+    }
+  }
+  const originals = ['SpeechRecognition', 'LanguageModel'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])
   t.after(() => {
-    if (speech) Object.defineProperty(globalThis, 'SpeechRecognition', speech)
-    else delete globalThis.SpeechRecognition
-    if (model) Object.defineProperty(globalThis, 'LanguageModel', model)
-    else delete globalThis.LanguageModel
-  })
-  globalThis.SpeechRecognition = class {
-    start() { mic = this }
-    abort() { microphoneClosed = true }
-  }
-  globalThis.LanguageModel = {
-    availability: async () => 'available',
-    create: async () => ({
-      async prompt(input) {
-        utterance = JSON.parse(input).utterance
-        return JSON.stringify({ action: 'create', content: '收拾投影仪', delaySeconds: 30 })
-      },
-      destroy() { modelClosed = true },
-    }),
-  }
-  const app = glasses()
-  const page = await app.open({})
-  const completed = new Promise(resolve => {
-    const render = page.setData.bind(page)
-    page.setData = update => {
-      render(update)
-      if (update.busy === false) resolve()
+    for (const [key, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else delete globalThis[key]
     }
   })
-  page.onVoiceWakeup()
-  assert.ok(mic)
-  const transcript = '三十秒后提醒我收拾投影仪'
-  mic.onresult({ results: [{ isFinal: false, 0: { transcript: '三十' } }] })
+  globalThis.SpeechRecognition = Recognition
+  globalThis.LanguageModel = {
+    availability: async () => 'available',
+    create: async options => {
+      const session = new EventTarget()
+      models.push(session)
+      session.prompt = async prompt => {
+        const { utterance } = JSON.parse(prompt)
+        heard.push(utterance)
+        const invocation = toolsByUtterance[utterance]
+        if (!invocation) return ''
+        if (typeof invocation === 'string') return invocation
+        const [functionName, args] = invocation
+        assert.ok(options.tools.some(tool => tool.function?.name === functionName || tool.name === functionName))
+        session.dispatchEvent(Object.assign(new Event('toolcall'), {
+          toolType: 'function', isComplete: true, functionName, arguments: args, callId: 'call-1',
+        }))
+        return ''
+      }
+      session.destroy = () => { session.destroyed = true }
+      return session
+    },
+  }
+  return { microphones, heard, models }
+}
+
+const emptyVoiceLaunch = { action: '创建提醒', content: null, delaySeconds: null, sendAt: null }
+
+test('the real host create command starts speech hands-free and uses only the final utterance to create a reminder', async t => {
+  const utterance = '三十秒后提醒我收拾投影仪'
+  const voice = voiceHost(t, { [utterance]: ['create_reminder', { content: '收拾投影仪', delaySeconds: 30 }] })
+  const app = glasses()
+  const { page } = app.launch(emptyVoiceLaunch)
+  await until(() => voice.microphones.length === 1, 'opening a voice create command must start recognition')
+  assert.equal(app.calls('prepare').length, 0)
   assert.equal(app.calls('schedule').length, 0)
-  mic.onresult({ results: [{ isFinal: true, 0: { transcript } }] })
-  await completed
-  assert.equal(utterance, transcript)
-  assert.equal(app.calls('schedule')[0].content, '收拾投影仪')
-  assert.equal(page.data.title, '收拾投影仪')
-  assert.ok(microphoneClosed && modelClosed)
+  const [mic] = voice.microphones
+  let keptFocus = false
+  page.onVoiceWakeup({ preventDefault() { keptFocus = true } })
+  assert.equal(keptFocus, true)
+  assert.equal(voice.microphones.length, 1)
+  mic.result([['三十秒后提醒我', false]])
+  assert.deepEqual(voice.heard, [])
+  assert.equal(app.calls('schedule').length, 0)
+  const earliest = Date.now() + 30000
+  mic.say(utterance)
+  await until(() => !page.data.busy && page.data.title === '收拾投影仪', 'the spoken reminder was not accepted')
+  assert.deepEqual(voice.heard, [utterance])
+  assert.equal(app.calls('prepare').length, 1)
+  assert.equal(app.calls('schedule').length, 1)
+  const [scheduled] = app.calls('schedule')
+  assert.equal(scheduled.content, '收拾投影仪')
+  assert.ok(Date.parse(scheduled.sendAt) >= earliest && Date.parse(scheduled.sendAt) <= Date.now() + 30000)
+  assert.ok(voice.models[0].destroyed)
+})
+
+test('missing reminder time is collected in a second speech turn without a temple press or another wakeup', async t => {
+  const first = '提醒我带充电线'
+  const second = '十分钟后'
+  const voice = voiceHost(t, {
+    [first]: ['create_reminder', { content: '带充电线' }],
+    [second]: ['create_reminder', { delaySeconds: 600 }],
+  })
+  const app = glasses()
+  const { page } = app.launch(emptyVoiceLaunch)
+  await until(() => voice.microphones.length === 1, 'the first turn did not start')
+  voice.microphones[0].say(first)
+  await until(() => voice.microphones.length === 2, 'the follow-up did not start automatically')
+  assert.equal(app.calls('prepare').length, 0)
+  assert.equal(app.calls('schedule').length, 0)
+  voice.microphones[1].say(second)
+  await until(() => !page.data.busy && page.data.title === '带充电线', 'the reminder was not created')
+  assert.deepEqual(voice.heard, [first, second])
+  assert.equal(app.calls('prepare').length, 1)
+  assert.equal(app.calls('schedule').length, 1)
+  assert.equal(app.calls('schedule')[0].content, '带充电线')
+})
+
+test('voice wakeup opens the existing reminder list and reads its cloud result aloud', async t => {
+  const utterance = '帮我看看接下来有什么提醒'
+  const voice = voiceHost(t, { [utterance]: ['list_reminders', { view: 'upcoming' }] })
+  const app = glasses()
+  const reminder = storedReminder('live', '拿演示遥控器', 2)
+  app.rows.set(reminder.id, reminder)
+  const page = await app.open({})
+  assert.deepEqual(voice.microphones, [])
+  assert.deepEqual(app.spoken, [])
+  const reads = app.calls('list').length
+  page.onVoiceWakeup({ preventDefault() {} })
+  await until(() => voice.microphones.length === 1, 'wakeup did not start recognition')
+  voice.microphones[0].say(utterance)
+  await until(() => app.spoken.some(text => text.includes(reminder.content)), 'voice request must read the selected result')
+  assert.ok(app.calls('list').length > reads)
+  assert.deepEqual(voice.heard, [utterance])
+  assert.equal(app.calls('schedule').length, 0)
+})
+
+test('an existing Studio host that returns a structured JSON reply still handles spoken lists', async t => {
+  const utterance = '查一下我之前设过的提醒'
+  const voice = voiceHost(t, { [utterance]: JSON.stringify({ action: 'history' }) })
+  const app = glasses()
+  const row = storedReminder('earlier', '发活动邀请', -30, 'sent')
+  app.rows.set(row.id, row)
+  const page = await app.open({})
+  page.onVoiceWakeup({ preventDefault() {} })
+  await until(() => voice.microphones.length === 1, 'wakeup did not start recognition')
+  voice.microphones[0].say(utterance)
+  await until(() => app.spoken.some(text => text.includes(row.content)), 'the history result was not read')
+  assert.equal(page.data.title, row.content)
+  assert.deepEqual(voice.heard, [utterance])
+  assert.equal(app.calls('prepare').length, 0)
 })
 
 test('spoken cancellation disambiguates identical names and confirms the original numbered row after reopening', async () => {
@@ -264,15 +372,23 @@ test('spoken cancellation disambiguates identical names and confirms the origina
   assert.equal(second.status, 'cancelled')
 })
 
-test('after a lost acknowledgement, another page in the same session retries the original requestId and time', async () => {
+test('after a lost acknowledgement, only a spoken retry on the reopened page resends the original requestId and time', async t => {
+  const utterance = '重试原预约'
+  const voice = voiceHost(t, { [utterance]: ['reminder_control', { action: 'retry' }] })
   const app = glasses()
   app.connection.loseNextScheduleReply = true
   const page = await app.open({ action: 'create', content: '带充电线', delaySeconds: 900 })
-  assert.match(page.data.primaryText, /重试/)
-  assert.equal(app.rows.size, 1)
-  await app.open({ action: 'create', content: '带雨伞', delaySeconds: 900 })
+  assert.match(Object.values(page.data).join(' '), /重试/)
+  assert.doesNotMatch(page.data.focusLabel, /重试/)
+  await press(page, 'Enter')
   assert.equal(app.calls('schedule').length, 1)
-  await app.open({ action: 'retry' })
+  assert.equal(app.rows.size, 1)
+  const reopened = await app.open({ action: 'create', content: '带雨伞', delaySeconds: 900 })
+  assert.equal(app.calls('schedule').length, 1)
+  reopened.onVoiceWakeup({ preventDefault() {} })
+  await until(() => voice.microphones.length === 1, 'wakeup must allow an explicit retry')
+  voice.microphones[0].say(utterance)
+  await until(() => !reopened.data.busy && app.calls('schedule').length === 2, 'explicit retry was not submitted')
   assert.equal(app.calls('prepare').length, 1)
   const [original, replay] = app.calls('schedule')
   assert.deepEqual(replay, original)
@@ -300,7 +416,7 @@ test('after a cold start a lost acknowledgement is reconciled by querying the cl
   const app = glasses()
   app.connection.loseNextScheduleReply = true
   const pending = await app.open({ action: 'create', content: '归还展台钥匙', delaySeconds: 900 })
-  assert.match(pending.data.primaryText, /重试/)
+  assert.match(Object.values(pending.data).join(' '), /重试/)
   const listsBeforeRestart = app.calls('list').length
   const page = await app.coldStart({})
   assert.equal(page.data.title, '归还展台钥匙')
@@ -426,11 +542,11 @@ test('temple gestures can leave an empty home, browse distinct history and overd
   ]) app.rows.set(row.id, row)
   const page = await app.open({})
   assert.match(page.data.title, /没有待提醒/)
-  assert.equal(page.data.focusLabel, '新建提醒')
+  assert.equal(page.data.focusLabel, '待提醒')
   assert.match(page.data.hint, /滑动/)
   assert.match(page.data.hint, /单击/)
   assert.equal(page.data.previousChoice, '')
-  assert.equal(page.data.nextChoice, '待提醒')
+  assert.equal(page.data.nextChoice, '提醒记录')
   assert.equal(await press(page, 'Backspace'), false, 'the host can leave from home')
   await choose(page, '待提醒')
   assert.match(page.data.title, /没有待提醒/)
@@ -456,28 +572,30 @@ test('temple gestures can leave an empty home, browse distinct history and overd
   assert.equal(app.calls('cancel').length, 0)
 })
 
-test('a timer can be set silently, backs out before committing and submits once on repeated confirmation', async () => {
+test('a speech timeout or an explicitly dismissed recording cannot create a reminder from a late result', async t => {
+  const utterance = '半小时后提醒我收音响'
+  const voice = voiceHost(t, { [utterance]: ['create_reminder', { content: '收音响', delaySeconds: 1800 }] })
   const app = glasses()
-  const page = await app.open({})
-  await choose(page, '新建提醒')
-  await choose(page, '计时提醒')
-  await choose(page, '1分钟后')
+  const { page } = app.launch(emptyVoiceLaunch)
+  await until(() => voice.microphones.length === 1, 'voice create did not open the mic')
+  const initial = voice.microphones[0]
+  const staleResult = initial.onresult
+  initial.onerror?.({ error: 'no-speech' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(app.calls('prepare').length, 0)
+  // An explicitly spoken wake starts a new turn after a host no-speech timeout.
+  page.onVoiceWakeup({ preventDefault() {} })
+  await until(() => voice.microphones.length === 2, 'voice wakeup did not start a fresh mic after timeout')
+  const dropped = voice.microphones[1]
+  const droppedResult = dropped.onresult
   await press(page, 'Backspace')
-  await choose(page, '5分钟后')
-  assert.equal(page.data.focusLabel, '确认创建')
+  for (const stale of [staleResult, droppedResult]) {
+    stale?.({ resultIndex: 0, results: [Object.assign([{ transcript: utterance }], { isFinal: true })] })
+  }
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(voice.heard, [])
   assert.equal(app.calls('prepare').length, 0)
   assert.equal(app.calls('schedule').length, 0)
-  const start = Date.now()
-  assert.equal(keyUp(page, 'Enter'), true)
-  keyUp(page, 'Enter')
-  await new Promise(resolve => setImmediate(resolve))
-  assert.equal(app.calls('prepare').length, 1)
-  assert.equal(app.calls('schedule').length, 1)
-  const [request] = app.calls('schedule')
-  assert.equal(request.content, '5分钟计时结束')
-  assert.equal(request.accountId, 'alice')
-  assert.ok(Date.parse(request.sendAt) >= start + 300000 && Date.parse(request.sendAt) <= Date.now() + 300000)
-  assert.equal(app.rows.size, 1)
 })
 
 test('temple cancellation defaults to keeping the selected reminder and rechecks its immutable id', async () => {
@@ -491,7 +609,7 @@ test('temple cancellation defaults to keeping the selected reminder and rechecks
   await press(page, 'ArrowDown')
   assert.equal(page.data.counter, '2 / 2')
   await press(page, 'Enter')
-  assert.notEqual(page.data.focusLabel, '取消这条')
+  assert.equal(app.calls('cancel').length, 0)
   await choose(page, '取消这条')
   assert.equal(page.data.focusLabel, '保留提醒')
   await press(page, 'Enter')
@@ -511,47 +629,39 @@ test('temple cancellation defaults to keeping the selected reminder and rechecks
   assert.equal(second.status, 'cancelled')
 })
 
-test('repeating an item from the history creates a new reminder from its actual content', async () => {
+test('temple navigation offers browsing and cannot create a reminder from a history item', async () => {
   const app = glasses()
-  const previous = storedReminder('delivered', '提醒我找蓝色工具箱', -25, 'sent')
-  const original = structuredClone(previous)
+  const previous = storedReminder('delivered', '拿蓝色工具箱', -25, 'sent')
   app.rows.set(previous.id, previous)
   const page = await app.open({})
+  const labels = async () => {
+    const visited = []
+    while (page.data.focusLabel && !visited.includes(page.data.focusLabel)) {
+      visited.push(page.data.focusLabel)
+      await press(page, 'ArrowDown')
+    }
+    return visited
+  }
+  assert.deepEqual(await labels(), ['待提醒', '提醒记录', '已到点', '全部提醒'])
   await choose(page, '提醒记录')
   await press(page, 'Enter')
-  await choose(page, '再提醒一次')
-  await choose(page, '10分钟后')
-  assert.equal(app.calls('schedule').length, 0)
-  await choose(page, '确认创建')
-  const [request] = app.calls('schedule')
-  assert.equal(request.content, previous.content)
-  assert.notEqual(request.requestId, previous.requestId)
-  assert.deepEqual(app.rows.get(previous.id), original)
-  assert.equal(app.rows.size, 2)
-})
-
-test('a reminder selected for repeating cannot be sent to a different account after device handoff', async () => {
-  const app = glasses()
-  const row = storedReminder('old', '归还钥匙', -2, 'opened')
-  app.rows.set(row.id, row)
-  const page = await app.open({})
-  await choose(page, '提醒记录')
+  assert.equal(page.data.title, previous.content)
+  assert.ok((await labels()).every(label => !/再提醒|新建|创建|计时/.test(label)))
   await press(page, 'Enter')
-  await choose(page, '再提醒一次')
-  await choose(page, '1分钟后')
-  app.connection.accountId = 'bob'
-  await choose(page, '确认创建')
+  assert.equal(app.calls('prepare').length, 0)
   assert.equal(app.calls('schedule').length, 0)
-  assert.equal(app.rows.size, 1)
-  assert.equal(app.rows.get(row.id).status, 'opened')
-  assert.notEqual(page.data.title, row.content)
+  assert.deepEqual(app.spoken, [])
 })
 
 test('the registered full-screen entry keeps the startup view until profile and real reminders are available', async () => {
   const appJson = JSON.parse(readFileSync(new URL('./src/app.json', import.meta.url), 'utf8'))
   assert.equal(appJson.entryPagePath, 'pages/index/index')
   assert.ok(appJson.pages.includes(appJson.entryPagePath))
-  const pageDefinition = readFileSync(new URL(pageUrl), 'utf8').match(/<script def>([\s\S]*?)<\/script>/)[1]
+  const source = readFileSync(new URL(pageUrl), 'utf8')
+  const pageDefinition = source.match(/<script def>([\s\S]*?)<\/script>/)[1]
+  const startup = source.match(/<page>[\s\S]*?class="\{\{booting \? 'hidden'/)[0]
+  const startupText = Array.from(startup.matchAll(/<text\b[^>]*>(.*?)<\/text>/gs), match => match[1])
+  assert.deepEqual(startupText, ['信风提醒', '胜擎未来科技有限公司'])
   assert.equal(JSON.parse(pageDefinition).target, '_blank')
 
   const app = glasses()
@@ -570,8 +680,9 @@ test('the registered full-screen entry keeps the startup view until profile and 
   listGate.resolve()
   await ready
   assert.equal(page.data.booting, false)
-  assert.equal(page.data.focusLabel, '新建提醒')
+  assert.equal(page.data.focusLabel, '待提醒')
   assert.equal(page.data.title, pending.content)
+  assert.deepEqual(app.spoken, [])
 })
 
 test('failed and unconfigured launches leave the startup view, and the wearer can retry after reconnecting', async t => {
