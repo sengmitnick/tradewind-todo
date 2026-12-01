@@ -2,30 +2,25 @@ export function storageKey(workflowAgentId, accountId) {
   return 'tradewind.todo.v1/' + encodeURIComponent(workflowAgentId) + '/' + encodeURIComponent(accountId)
 }
 
-// Persist each boundary before making the next network call. A dropped reply is
-// recovered using the original operation ID, content and absolute due time.
-export async function submitTask({ task, account, save, invoke }) {
-  let pending = { ...task }
-  if (!pending.ticket || Date.now() >= pending.refreshAt) {
-    if (!account.code) throw Error(account.notification || 'account_permission_required')
-    const prepared = await invoke('prepare', {
-      accountId: account.accountId, code: account.code, consent: true, operationId: pending.operationId,
-    })
-    if (!prepared.requestId || !prepared.ticket ||
-        (pending.requestId && prepared.requestId !== pending.requestId)) throw Error('workflow_mismatch')
-    pending = { ...pending, requestId: prepared.requestId, ticket: prepared.ticket, refreshAt: Date.now() + 8 * 60000 }
+// A v1 schedule may already have succeeded even if its reply never arrived.
+export function hasPendingTicket(task) {
+  return Boolean(task && !task.reminderId && 'ticket' in task)
+}
+
+export async function submitTask({ task, accountId, save, invoke }) {
+  if (hasPendingTicket(task)) throw Error('legacy_reminder')
+  let pending = task
+  if (!pending.requestId) {
+    const prepared = await invoke('prepare', { operationId: pending.operationId })
+    if (!prepared?.requestId || prepared.ticket) throw Error('workflow_mismatch')
+    pending = { ...task, requestId: prepared.requestId }
     save(pending)
   }
-  let result
-  try {
-    result = await invoke('schedule', { ticket: pending.ticket, content: pending.content, sendAt: pending.sendAt })
-  } catch (error) {
-    if (error.message === 'invalid_ticket') save({ ...pending, ticket: '', refreshAt: 0 })
-    throw error
-  }
+  const result = await invoke('schedule', {
+    requestId: pending.requestId, accountId, content: pending.content, sendAt: pending.sendAt,
+  })
   if (!result.id || result.requestId !== pending.requestId) throw Error('workflow_mismatch')
-  const confirmed = { operationId: pending.operationId, content: pending.content, sendAt: pending.sendAt,
-    reminderId: result.id, requestId: pending.requestId }
+  const confirmed = { ...pending, reminderId: result.id }
   save(confirmed)
   return confirmed
 }

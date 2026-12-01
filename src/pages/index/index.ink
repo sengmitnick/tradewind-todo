@@ -13,19 +13,19 @@
 <script setup>
 import wx from 'wx'
 import { createOpenAPI } from 'open'
-import { workflowAgentId } from '../../lib/config.js'
+import { debugProfile, workflowAgentId } from '../../lib/config.js'
 import { invokeTool } from '../../lib/workflow.js'
-import { storageKey, absoluteTime, submitTask } from '../../lib/todo.js'
+import { storageKey, absoluteTime, hasPendingTicket, submitTask } from '../../lib/todo.js'
 
 const choices = [
   { content: '把分享资料发给大家', delay: 30 },
   { content: '起来走走，喝杯水', delay: 60 },
   { content: '回顾刚才记下的想法', delay: 300 },
 ]
+const confirmLabel = debugProfile ? '打印账号信息' : '同意并预约'
+const chooseHelp = debugProfile ? '单击后在 Studio 下方的日志查看 getProfile()。' : '滑动切换事项，单击同意使用当前 Rokid 账号接收提醒。'
 const messages = {
-  account_permission_required: '请在 Rokid AI App 的三方服务授权中授权后重试。',
-  verification_failed: '账号校验未通过，请检查 Rokid 授权及灵珠节点的开发者 SK。',
-  invalid_ticket: '预约凭证已失效，单击重新校验。',
+  workflow_mismatch: '请检查灵珠工作流是否已接入新版领取请求 ID 和预约工具。',
   idempotency_conflict: '同一待办已绑定其他内容，请检查工作流输入。',
   workflow_timeout: '等待灵珠超时，单击重试同一条待办。',
   workflow_disconnected: '灵珠连接中断，单击重试同一条待办。',
@@ -44,7 +44,7 @@ function relative(seconds) {
 export default {
   data: {
     stage: 'choose', status: '待预约', title: choices[0].content, when: '30 秒后',
-    primaryText: '同意并预约', help: '滑动切换事项，单击同意使用当前 Rokid 账号接收提醒。', busy: false,
+    primaryText: confirmLabel, help: chooseHelp, busy: false,
   },
   onLoad(query = {}) {
     this._choices = choices.slice()
@@ -79,10 +79,15 @@ export default {
     this._index = (index + this._choices.length) % this._choices.length
     const draft = this._choices[this._index]
     this.setData({ stage: 'choose', title: draft.content, when: draft.iso ? clock(draft.iso) : relative(draft.delay),
-      status: '待预约', primaryText: '同意并预约', help: '滑动切换事项，单击同意使用当前 Rokid 账号接收提醒。' })
+      status: '待预约', primaryText: confirmLabel, help: chooseHelp })
   },
   showTask(key, task) {
     this._loaded = { key, operationId: task.operationId }
+    if (hasPendingTicket(task)) {
+      this.setData({ stage: 'legacy', status: '旧版预约待核对', title: task.content, when: clock(task.sendAt),
+        primaryText: '另建待办', help: '这条旧版预约可能已经提交，请先核对提醒记录。' })
+      return
+    }
     this.setData({ stage: task.completed ? 'done' : task.reminderId ? 'confirmed' : 'pending',
       title: task.content, when: clock(task.sendAt),
       status: task.completed ? '已完成' : task.reminderId ? '提醒已预约' : '待确认',
@@ -91,7 +96,7 @@ export default {
   },
   nextDraft() {
     if (this._busy) return
-    if (this.data.stage === 'confirmed' || this.data.stage === 'done') this._replace = this._loaded
+    if (this.data.stage !== 'choose') this._replace = this._loaded
     this._loaded = null
     this.choose(this.data.stage === 'bad' ? 0 : this._index + 1)
   },
@@ -103,11 +108,7 @@ export default {
   },
   async primary() {
     if (this._busy) return
-    if (this.data.stage === 'bad' || this.data.stage === 'done') { this.nextDraft(); return }
-    if (!workflowAgentId) {
-      this.setData({ help: '请在 lib/service-config.local.js 填写后端灵珠智能体 ID。' })
-      return
-    }
+    if (['bad', 'done', 'legacy'].includes(this.data.stage)) { this.nextDraft(); return }
     this._busy = true
     const generation = this._generation
     const visible = () => this._active && this._generation === generation
@@ -116,14 +117,26 @@ export default {
       const api = await createOpenAPI()
       const profile = await api.account.getProfile()
       const account = profile?.data || profile
+      if (!visible()) return
+      if (debugProfile) {
+        console.info('[信风待办] getProfile ' + JSON.stringify({
+          accountId: account?.accountId ?? null, userName: account?.userName ?? null,
+          code: account?.code ?? null, notification: account?.notification ?? null,
+        }))
+        this.setData({ help: account?.notification || '账号信息已打印到 Studio 日志。' })
+        return
+      }
+      if (!workflowAgentId) {
+        this.setData({ help: '请在 lib/service-config.local.js 填写后端灵珠智能体 ID。' })
+        return
+      }
       if (!account?.accountId) {
-        if (visible()) this.setData({ help: account?.notification || messages.account_permission_required })
+        this.setData({ help: account?.notification || 'getProfile() 没有返回当前用户的 accountId。' })
         return
       }
       const key = storageKey(workflowAgentId, account.accountId)
       const save = value => wx.setStorageSync(key, value)
       let task = wx.getStorageSync(key)
-      if (!visible()) return
       if (this._loaded && (this._loaded.key !== key || this._loaded.operationId !== task?.operationId)) {
         this._loaded = null
         this._replace = null
@@ -136,7 +149,7 @@ export default {
       }
       const loaded = this._loaded?.key === key && this._loaded.operationId === task?.operationId
       const replace = this._replace?.key === key && this._replace.operationId === task?.operationId
-      if (task && !loaded && !(task.reminderId && replace)) { this.showTask(key, task); return }
+      if (task && !loaded && !replace) { this.showTask(key, task); return }
       if (task?.reminderId && loaded) {
         if (this.data.stage === 'confirmed') {
           task = { ...task, completed: true }
@@ -145,7 +158,7 @@ export default {
         this.showTask(key, task)
         return
       }
-      if (!task || task.reminderId) {
+      if (!task || replace) {
         const draft = this._choices[this._index]
         const sendAt = draft.iso || new Date(Date.now() + draft.delay * 1000).toISOString()
         if (Date.parse(sendAt) <= Date.now()) {
@@ -157,17 +170,18 @@ export default {
       }
       this._replace = null
       this.showTask(key, task)
-      if (!account.code && (!task.ticket || Date.now() >= task.refreshAt)) {
-        this.setData({ help: account.notification || messages.account_permission_required })
-        return
-      }
-      const confirmed = await submitTask({ task, account, save, invoke: (op, payload) => {
-        if (visible()) this.setData({ help: op === 'prepare' ? '正在校验账号并领取预约凭证…' : '正在预约通知…' })
+      const confirmed = await submitTask({ task, accountId: account.accountId, save, invoke: (op, payload) => {
+        if (visible()) this.setData({ help: op === 'prepare' ? '正在领取请求 ID…' : '正在预约通知…' })
         return invokeTool(api, workflowAgentId, op, payload)
       } })
       if (visible()) this.showTask(key, confirmed)
     } catch (error) {
-      if (visible()) this.setData({ help: messages[error?.message] || '操作未确认，请检查灵珠配置和网络后单击重试。' })
+      if (visible() && debugProfile) {
+        console.warn('[信风待办] getProfile 调用失败')
+        this.setData({ help: 'getProfile() 调用失败，单击可重试。' })
+      } else if (visible()) {
+        this.setData({ help: messages[error?.message] || '操作未确认，请检查灵珠配置和网络后单击重试。' })
+      }
     } finally {
       this._busy = false
       if (this._active) this.setData({ busy: false })

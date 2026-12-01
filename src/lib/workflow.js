@@ -45,8 +45,8 @@ export function invokeTool(api, botId, op, payload) {
           finish(null, typeof reply.error === 'string' ? reply.error : reply.error.code || 'workflow_error')
           return
         }
-        const valid = typeof reply.requestId === 'string' &&
-          (op === 'prepare' ? typeof reply.ticket === 'string' && reply.ticket : typeof reply.id === 'string' && reply.id)
+        const valid = typeof reply.requestId === 'string' && reply.requestId &&
+          (op === 'prepare' || (typeof reply.id === 'string' && reply.id))
         if (valid) { finish(reply); return }
       }
     }
