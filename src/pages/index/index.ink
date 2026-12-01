@@ -62,6 +62,11 @@ const errors = {
   invalid_account_id: '当前账号信息无效，请检查 Rokid 登录状态。',
   idempotency_conflict: '此次请求和原预约不一致，请先查看记录。',
 }
+// Show the newest words as ASR revises its full snapshot. Parsing uses the complete transcript.
+function transcriptCaption(text) {
+  const chars = Array.from(text.replace(/\s+/g, ' ').trim())
+  return chars.length > 20 ? '…' + chars.slice(-20).join('') : chars.join('')
+}
 const contextTTL = 5 * 60 * 1000
 const stageHints = {
   open: '未能连接 Rokid 账号服务，请重试。',
@@ -112,7 +117,7 @@ function remember(session, data) {
 export default {
   data: {
     choosing: false, section: '待提醒', title: '正在读取提醒…', detail: '', counter: '', hint: '胜擎未来科技有限公司',
-    primaryText: '', otherText: '', focusLabel: '', notice: '', busy: false, voiceState: '',
+    primaryText: '', otherText: '', focusLabel: '', notice: '', busy: false, voiceState: '', voiceTranscript: '', voiceCaption: '', voicePulse: 0,
   },
   onLoad(query = {}) {
     this._sessionAccount = null
@@ -596,7 +601,7 @@ export default {
       this._model = null
     }
     this._voiceTurn = (this._voiceTurn || 0) + 1
-    this.setData({ voiceState: '' })
+    this.setData({ voiceState: '', voiceTranscript: '', voiceCaption: '', voicePulse: 0 })
   },
   listen() {
     if (this._running || !this._active || !this.data.voiceEnabled || this.data.voiceState) return
@@ -609,11 +614,13 @@ export default {
       this.setData({ hint: message })
       say(message)
     }
-    this.setData({ voiceState: '聆听中', hint: '' })
+    const prompt = this._stage === 'draft' ? this.data.title : '请说…'
+    this.setData({ voiceState: '聆听中', voiceCaption: prompt })
     try {
       this._stopMic = recognizeSpeech(async text => {
+        if (!current()) return
         this._stopMic = null
-        this.setData({ voiceState: '识别中' })
+        this.setData({ voiceState: '识别中', voiceTranscript: text, voiceCaption: transcriptCaption(text) })
         try {
           const screen = this._stage === 'list' ? this._group : this._stage
           const command = await parseSpeech(text, screen, { current, onSession: session => {
@@ -626,19 +633,24 @@ export default {
           const message = error?.message || ''
           fail(/[\u3400-\u9fff]/.test(message) ? message : '语音理解失败，请再说一次。')
         }
-      }, fail)
+      }, fail, transcript => {
+        if (!current() || this.data.voiceTranscript === transcript) return
+        this.setData({ voiceTranscript: transcript, voiceCaption: transcriptCaption(transcript) || prompt, voicePulse: (this.data.voicePulse + 1) % 3 })
+      })
     } catch (error) { fail(error.message) }
   },
   onVoiceWakeup(event) {
     if (!this._active || !this.data.voiceEnabled) return
-    if (this._stopMic) {
+    if (this.data.voiceState) {
       event?.preventDefault?.()
-      this._stopMic.refresh?.()
+      this._voiceGuardUntil = Date.now() + 650
+      this._stopMic?.refresh?.()
       return
     }
     this.releaseHomeRead()
     if (this._running || this.data.voiceState) return
     event?.preventDefault?.()
+    this._voiceGuardUntil = Date.now() + 650
     this.listen()
   },
   onKeyUp(event) {
@@ -650,7 +662,12 @@ export default {
     const step = ['ArrowDown','ArrowRight'].includes(event.code) ? 1 : ['ArrowUp','ArrowLeft'].includes(event.code) ? -1 : 0
     if (event.code !== 'Enter' && !step) return
     event.preventDefault()
-    if (this.data.voiceState || (this._running && this._stage !== 'home')) return
+    if (event.code === 'Enter' && Date.now() < this._voiceGuardUntil) return
+    if (this.data.voiceState) {
+      if (event.code === 'Enter') this._stopMic?.finish?.()
+      return
+    }
+    if (this._running && this._stage !== 'home') return
     if (this._options?.length) {
       if (!step) return this.choose(this._focus)
       const index = (this._focus + step + this._options.length) % this._options.length
@@ -666,19 +683,30 @@ export default {
 
 <page>
   <view class="home">
-    <view class="head"><text class="brand">信风提醒</text></view>
-    <view class="section-line"><text class="label">{{counter ? section + '  ·  ' + counter : section}}</text></view>
-    <view class="subject-line"><text class="subject">{{title}}</text></view>
-    <view class="meta-line"><text class="meta">{{detail}}</text></view>
-    <view class="action-line" bindtap="activate">
-      <text class="action">{{voiceState || (choosing ? '› ' + focusLabel : notice || hint)}}</text>
+    <view class="{{voiceState ? 'surface behind' : 'surface'}}">
+      <view class="head"><text class="brand">信风提醒</text></view>
+      <view class="section-line"><text class="label">{{counter ? section + '  ·  ' + counter : section}}</text></view>
+      <view class="subject-line"><text class="subject">{{title}}</text></view>
+      <view class="meta-line"><text class="meta">{{detail}}</text></view>
+      <view class="action-line" bindtap="activate">
+        <text class="action">{{choosing ? '› ' + focusLabel : notice || hint}}</text>
+      </view>
+    </view>
+    <view ink:if="{{voiceState}}" class="voice-panel">
+      <view class="voice-head">
+        <view class="{{voiceState === '识别中' ? 'voice-mark steady' : 'voice-mark pulse-' + voicePulse}}"></view>
+        <text class="voice-label">{{voiceState === '识别中' ? '正在理解' : '正在听'}}</text>
+      </view>
+      <view class="caption-line"><text class="caption">{{voiceCaption}}</text></view>
+      <text class="voice-controls">{{voiceState === '识别中' ? '双击取消' : '单击说完 · 双击取消'}}</text>
     </view>
   </view>
 </page>
 
 <style>
 page { width:100%; height:100%; background-color:#000; color:#a8ffb7; }
-.home { width:100%; height:100%; box-sizing:border-box; padding:12px 24px; display:flex; flex-direction:column; justify-content:center; overflow:hidden; }
+.home { position:relative; width:480px; height:352px; min-width:100%; max-width:100%; min-height:100%; max-height:100%; overflow:hidden; }
+.surface { width:100%; height:100%; box-sizing:border-box; padding:12px 24px; display:flex; flex-direction:column; justify-content:center; overflow:hidden; }
 .head,.section-line,.subject-line,.meta-line,.action-line { width:100%; box-sizing:border-box; flex-shrink:0; overflow:hidden; }
 .head { height:34px; margin-bottom:14px; border-bottom:1px solid #376a40; }
 .section-line { height:26px; }
@@ -692,8 +720,23 @@ page { width:100%; height:100%; background-color:#000; color:#a8ffb7; }
 .subject { font-size:25px; line-height:31px; font-weight:bold; }
 .meta { font-size:16px; line-height:22px; color:#94dfa2; }
 .action { font-size:14px; line-height:20px; color:#82c78c; }
+.behind { opacity:0.32; filter:blur(2px); }
+.voice-panel { position:absolute; left:5%; bottom:7%; width:90%; box-sizing:border-box; padding:13px 16px; background-color:#000; border:1px solid #659e70; border-radius:8px; z-index:2; }
+.voice-head { display:flex; flex-direction:row; align-items:center; height:20px; }
+.voice-mark { height:3px; width:17px; margin-right:8px; background-color:#a8ffb7; }
+.pulse-1 { width:23px; }
+.pulse-2 { width:20px; }
+.steady { background-color:#72ae7e; }
+.voice-label,.voice-controls { font-size:14px; line-height:18px; color:#94dfa2; }
+.caption-line { height:54px; margin:5px 0; overflow:hidden; }
+.caption { font-size:21px; line-height:27px; color:#b3ffc1; font-weight:bold; }
 @media (max-height:210px) {
-  .home { padding:3px 12px; }
+  .voice-panel { bottom:4px; padding:4px 10px; }
+  .voice-head { height:16px; }
+  .caption-line { height:40px; margin:2px 0; }
+  .caption { font-size:17px; line-height:20px; }
+  .voice-label,.voice-controls { font-size:12px; line-height:15px; }
+  .surface { padding:3px 12px; }
   .head { height:20px; margin-bottom:1px; }
   .section-line { height:17px; }
   .subject-line { height:24px; margin-top:1px; }

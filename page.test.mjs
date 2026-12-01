@@ -219,7 +219,7 @@ function voiceHost(t, toolsByUtterance = {}) {
   const models = []
   class Recognition {
     start() { microphones.push(this) }
-    stop() { this.onend?.() }
+    stop() { this.stopCount = (this.stopCount || 0) + 1; this.onend?.() }
     abort() { this.aborted = true }
     result(segments) {
       this.onresult?.({ resultIndex: 0, results: segments.map(([transcript, isFinal]) =>
@@ -246,7 +246,7 @@ function voiceHost(t, toolsByUtterance = {}) {
       session.prompt = async prompt => {
         const { utterance } = JSON.parse(prompt)
         heard.push(utterance)
-        const invocation = toolsByUtterance[utterance]
+        const invocation = await toolsByUtterance[utterance]
         if (!invocation) return ''
         if (typeof invocation === 'string') return invocation
         const [functionName, args] = invocation
@@ -290,11 +290,17 @@ test('opening the app, even when the host routes an empty create, silently shows
 
 test('a wakeup on the home screen uses only the completed utterance to create a reminder', async t => {
   const utterance = '三十秒后提醒我收拾投影仪'
-  const voice = voiceHost(t, { [utterance]: ['create_reminder', { content: '收拾投影仪', delaySeconds: 30 }] })
+  const interpretation = Promise.withResolvers()
+  const voice = voiceHost(t, { [utterance]: interpretation.promise })
   const app = glasses()
   const page = await app.open({})
-  page.onVoiceWakeup({ preventDefault() {} })
-  await until(() => voice.microphones.length === 1, 'voice wakeup must start recognition')
+  const originalTitle = page.data.title
+  let wakeHandled = false
+  page.onVoiceWakeup({ keyword: 'clickAiAssist', preventDefault() { wakeHandled = true } })
+  assert.equal(wakeHandled, true)
+  assert.equal(voice.microphones.length, 1, 'the wake handler must open the mic synchronously')
+  assert.equal(page.data.voiceState, '聆听中')
+  assert.equal(page.data.voiceTranscript, '')
   assert.equal(app.calls('prepare').length, 0)
   assert.equal(app.calls('schedule').length, 0)
   const [mic] = voice.microphones
@@ -302,11 +308,41 @@ test('a wakeup on the home screen uses only the completed utterance to create a 
   page.onVoiceWakeup({ preventDefault() { keptFocus = true } })
   assert.equal(keptFocus, true)
   assert.equal(voice.microphones.length, 1)
-  mic.result([['三十秒后提醒我', false]])
+  assert.equal(keyUp(page, 'Enter'), true, 'consume the synthetic tap when releasing the long press')
+  assert.equal(mic.stopCount || 0, 0)
+  assert.equal(page.data.voiceState, '聆听中')
+  assert.equal(mic.interimResults, true)
+  const lengthy = '等分享结束以后提醒我去会议室收拾演示用的投影仪和翻页笔然后一起交给现场负责的同事'
+  mic.result([[lengthy, false]])
+  assert.equal(page.data.voiceTranscript, lengthy)
+  assert.ok(page.data.voiceCaption.length < lengthy.length)
+  assert.ok(page.data.voiceCaption.endsWith('现场负责的同事'))
+  const initialPulse = page.data.voicePulse
+  mic.result([['三十秒后提醒我收', false]])
+  assert.equal(page.data.voiceTranscript, '三十秒后提醒我收')
+  assert.equal(page.data.voiceCaption, '三十秒后提醒我收')
+  assert.ok([0, 1, 2].includes(page.data.voicePulse))
+  assert.notEqual(page.data.voicePulse, initialPulse)
+  mic.result([['三十秒后', true], ['提醒我拿投影仪', false]])
+  assert.equal(page.data.voiceTranscript, '三十秒后提醒我拿投影仪')
+  assert.equal(page.data.title, originalTitle)
   assert.deepEqual(voice.heard, [])
   assert.equal(app.calls('schedule').length, 0)
+  // This Enter is a separate tap after the long-press release guard.
+  const now = Date.now.bind(Date)
+  t.mock.method(Date, 'now', () => now() + 1000)
   const earliest = Date.now() + 30000
-  mic.say(utterance)
+  mic.result([[utterance, true]])
+  assert.equal(page.data.voiceTranscript, utterance)
+  assert.deepEqual(voice.heard, [])
+  assert.equal(await press(page, 'Enter'), true)
+  assert.equal(mic.stopCount, 1)
+  await until(() => voice.heard.length === 1, 'the completed transcript must reach the model')
+  assert.equal(page.data.voiceState, '识别中')
+  assert.equal(page.data.voiceTranscript, utterance)
+  assert.equal(page.data.title, originalTitle)
+  assert.equal(app.calls('prepare').length, 0)
+  interpretation.resolve(['create_reminder', { content: '收拾投影仪', delaySeconds: 30 }])
   await until(() => !page.data.busy && page.data.title === '收拾投影仪', 'the spoken reminder was not accepted')
   assert.deepEqual(voice.heard, [utterance])
   assert.equal(app.calls('prepare').length, 1)
@@ -315,6 +351,9 @@ test('a wakeup on the home screen uses only the completed utterance to create a 
   assert.equal(scheduled.content, '收拾投影仪')
   assert.ok(Date.parse(scheduled.sendAt) >= earliest && Date.parse(scheduled.sendAt) <= Date.now() + 30000)
   assert.ok(voice.models[0].destroyed)
+  assert.equal(page.data.voiceState, '')
+  assert.equal(page.data.voiceTranscript, '')
+  assert.equal(page.data.voiceCaption, '')
 })
 
 test('an in-app request to create a reminder prompts for both missing fields hands-free', async t => {
@@ -613,19 +652,86 @@ test('a speech timeout or an explicitly dismissed recording cannot create a remi
   await until(() => voice.microphones.length === 1, 'a host command with an explicit item must listen for its missing time')
   const initial = voice.microphones[0]
   const staleResult = initial.onresult
+  initial.result([['半小时后', false]])
+  assert.equal(page.data.voiceTranscript, '半小时后')
   initial.onerror?.({ error: 'no-speech' })
   await new Promise(resolve => setImmediate(resolve))
+  assert.equal(page.data.voiceState, '')
+  assert.equal(page.data.voiceTranscript, '')
+  assert.equal(page.data.voiceCaption, '')
   assert.equal(app.calls('prepare').length, 0)
   // An explicitly spoken wake starts a new turn after a host no-speech timeout.
   page.onVoiceWakeup({ preventDefault() {} })
   await until(() => voice.microphones.length === 2, 'voice wakeup did not start a fresh mic after timeout')
   const dropped = voice.microphones[1]
   const droppedResult = dropped.onresult
+  dropped.result([['别用上一句', false]])
   await press(page, 'Backspace')
   for (const stale of [staleResult, droppedResult]) {
     stale?.({ resultIndex: 0, results: [Object.assign([{ transcript: utterance }], { isFinal: true })] })
   }
   await new Promise(resolve => setImmediate(resolve))
+  assert.equal(page.data.voiceTranscript, '')
+  assert.equal(page.data.voiceCaption, '')
+  assert.equal(page.data.voiceState, '')
+  assert.deepEqual(voice.heard, [])
+  assert.equal(app.calls('prepare').length, 0)
+  assert.equal(app.calls('schedule').length, 0)
+})
+
+test('cancelling during interpretation removes the overlay, preserves selection and ignores a late model result', async t => {
+  const utterance = '两分钟后提醒我查看充电器'
+  const next = '看看现在还有哪些提醒'
+  const interpretation = Promise.withResolvers()
+  const voice = voiceHost(t, { [utterance]: interpretation.promise, [next]: ['list_reminders', { view: 'upcoming' }] })
+  const app = glasses()
+  const old = storedReminder('history', '领取话筒', -20, 'sent')
+  const pending = storedReminder('queued', '提醒上台', 15)
+  for (const row of [old, pending]) app.rows.set(row.id, row)
+  const page = await app.open({})
+  await press(page, 'ArrowRight')
+  assert.equal(page.data.focusLabel, '提醒记录')
+  page.onVoiceWakeup({ keyword: 'clickAiAssist', preventDefault() {} })
+  voice.microphones[0].say(utterance)
+  await until(() => voice.heard.includes(utterance), 'the model must be waiting for the first interpretation')
+  assert.equal(page.data.voiceState, '识别中')
+  assert.equal(page.data.voiceTranscript, utterance)
+  assert.equal(await press(page, 'Backspace'), true)
+  assert.equal(page.data.voiceState, '')
+  assert.equal(page.data.voiceTranscript, '')
+  assert.equal(page.data.voiceCaption, '')
+  assert.equal(page.data.focusLabel, '提醒记录')
+  assert.equal(page.data.title, old.content)
+  assert.ok(voice.models[0].destroyed)
+
+  page.onVoiceWakeup({ preventDefault() {} })
+  const mic = voice.microphones[1]
+  mic.result([['看看现在', false]])
+  interpretation.resolve(['create_reminder', { content: '查看充电器', delaySeconds: 120 }])
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(page.data.voiceState, '聆听中')
+  assert.equal(page.data.voiceTranscript, '看看现在')
+  mic.say(next)
+  await until(() => !page.data.busy && page.data.title === pending.content, 'the newer request must win')
+  assert.equal(app.calls('prepare').length, 0)
+  assert.equal(app.calls('schedule').length, 0)
+  assert.equal(app.calls('cancel').length, 0)
+})
+
+test('empty and interim-only recognition ends leave the previous list visible without interpreting a command', async t => {
+  const voice = voiceHost(t)
+  const app = glasses()
+  const page = await app.open({})
+  for (const partial of ['', '十分钟后提']) {
+    page.onVoiceWakeup({ preventDefault() {} })
+    const mic = voice.microphones.at(-1)
+    if (partial) mic.result([[partial, false]])
+    mic.onend()
+    assert.equal(page.data.voiceState, '')
+    assert.equal(page.data.voiceTranscript, '')
+    assert.equal(page.data.voiceCaption, '')
+    assert.equal(page.data.focusLabel, '待提醒')
+  }
   assert.deepEqual(voice.heard, [])
   assert.equal(app.calls('prepare').length, 0)
   assert.equal(app.calls('schedule').length, 0)
@@ -642,12 +748,17 @@ test('a hidden page discards late speech callbacks and returning to it quietly r
   const lateResult = mic.onresult
   const lateEnd = mic.onend
   page.onHide()
+  assert.equal(page.data.voiceTranscript, '')
+  assert.equal(page.data.voiceCaption, '')
+  assert.equal(page.data.voiceState, '')
   const actual = storedReminder('arrived-while-hidden', '拿移动电源', 3)
   app.rows.set(actual.id, actual)
   page.onShow()
   lateResult({ resultIndex: 0, results: [Object.assign([{ transcript: utterance }], { isFinal: true })] })
   lateEnd()
   await until(() => !page.data.busy && page.data.title === actual.content, 'resume must show the latest cloud item')
+  assert.equal(page.data.voiceTranscript, '')
+  assert.equal(page.data.voiceCaption, '')
   assert.deepEqual(voice.heard, [])
   assert.equal(voice.microphones.length, 1)
   assert.deepEqual(app.spoken, [])
@@ -749,19 +860,25 @@ test('one registered full-screen layout displays the upcoming reminder as the in
   assert.equal(definition.description, undefined)
   const template = source.match(/<page>([\s\S]*?)<\/page>/)[1]
   const ancestors = []
-  let roots = 0, titles = 0
-  for (const [token] of template.matchAll(/<view\b[^>]*>|<\/view>|\{\{\s*title\s*\}\}/g)) {
+  let roots = 0, titles = 0, captions = 0
+  const voiceLayer = /ink:if="\{\{\s*voiceState\s*\}\}"/
+  for (const [token] of template.matchAll(/<view\b[^>]*>|<\/view>|\{\{\s*(?:title|voiceCaption)\s*\}\}/g)) {
     if (token.startsWith('<view')) {
       if (!ancestors.length) roots++
       ancestors.push(token)
     } else if (token === '</view>') ancestors.pop()
-    else {
+    else if (token.includes('voiceCaption')) {
+      captions++
+      assert.match(ancestors.join(' '), voiceLayer, 'live text must be rendered inside the voice overlay')
+    } else {
       titles++
       assert.doesNotMatch(ancestors.join(' '), /\bbooting\b/, 'the main title must stay visible during startup')
+      assert.doesNotMatch(ancestors.join(' '), voiceLayer, 'the reminder underneath must remain independent of the overlay')
     }
   }
   assert.equal(roots, 1, 'all page states use one root view')
   assert.equal(titles, 1, 'all page states share the same title')
+  assert.equal(captions, 1, 'the listening and interpreting overlay shares one caption')
   assert.match(template, /信风提醒/)
   const app = glasses()
   const profileGate = app.connection.profileGate = Promise.withResolvers()
