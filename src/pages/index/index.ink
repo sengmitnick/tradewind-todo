@@ -89,7 +89,7 @@ function remember(key, data) {
 }
 
 export default {
-  data: { section: '信风提醒', counter: '', title: '正在读取提醒…', detail: '', hint: '', primaryText: '', otherText: '', focusLabel: '', options: [], busy: false,
+  data: { section: '信风提醒', counter: '', title: '正在读取提醒…', detail: '', hint: '', primaryText: '', otherText: '', focusLabel: '', previousChoice: '', nextChoice: '', busy: false,
     booting: true, bootMessage: '正在启动…', signal: 0 },
   onLoad(query = {}) {
     this._sessionAccount = null
@@ -128,12 +128,12 @@ export default {
     this._rows = []
     this._repeat = null
     this._options = []
-    this.setData({ options: [], focusLabel: '', section: '信风提醒', counter: '', title: '正在读取提醒…', detail: '', hint: '', primaryText: '', otherText: '', busy: false })
+    this.setData({ previousChoice: '', nextChoice: '', focusLabel: '', section: '信风提醒', counter: '', title: '正在读取提醒…', detail: '', hint: '', primaryText: '', otherText: '', busy: false })
   },
   card(stage, title, detail = '', primaryText = '', otherText = '', hint = '', section = '信风提醒', counter = '') {
     this._stage = stage
     this._options = []
-    this.setData({ section, counter, menuCounter: '', title, detail, primaryText, otherText, hint: hint || (primaryText ? selectHint : ''), notice: '', options: [], focusLabel: '' })
+    this.setData({ section, counter, menuCounter: '', title, detail, primaryText, otherText, hint: hint || (primaryText ? selectHint : ''), notice: '', previousChoice: '', nextChoice: '', focusLabel: '' })
     if (stage !== 'list' && primaryText) {
       const options = [['primary', primaryText]]
       if (otherText) options.push(['secondary', otherText])
@@ -148,11 +148,9 @@ export default {
   drawMenu() {
     const options = this._options
     const pos = this._focus
-    const start = Math.max(0, Math.min(pos - 1, options.length - 3))
     this.setData({
-      options: options.slice(start, start + 3).map(([key, label], i) => ({
-        key, label, index: start + i, selected: start + i === pos,
-      })),
+      previousChoice: pos > 0 ? options[pos - 1][1] : '',
+      nextChoice: pos + 1 < options.length ? options[pos + 1][1] : '',
       focusLabel: options[pos][1],
       menuCounter: options.length > 3 ? (pos + 1) + ' / ' + options.length : '',
     })
@@ -582,7 +580,8 @@ export default {
     }
   },
   tapOption(event) {
-    return this.choose(Number(event.currentTarget?.dataset?.index ?? event.target?.dataset?.index))
+    const offset = Number(event.currentTarget?.dataset?.offset ?? event.target?.dataset?.offset)
+    if (Number.isInteger(offset)) return this.choose(this._focus + offset)
   },
   back() {
     if (this.data.voiceState) { this.stopVoice(); return true }
@@ -692,12 +691,14 @@ export default {
     <text class="signature">胜擎未来科技有限公司</text>
    </view>
    <view class="{{booting ? 'hidden' : 'screen'}}">
-    <view class="head"><text class="brand">{{section === '信风提醒' ? section : '信风提醒 · ' + section}}</text><text wx:if="{{voiceEnabled}}" class="voice" bindtap="listen">{{voiceState || '说话'}}</text><text class="count">{{busy ? '读取中…' : (counter || menuCounter)}}</text></view>
+    <view class="head"><text class="brand">{{section === '信风提醒' ? section : '信风提醒 · ' + section}}</text><text class="{{voiceEnabled ? 'voice' : 'hidden'}}" bindtap="listen">{{voiceState || '说话'}}</text><text class="count">{{busy ? '读取中…' : (counter || menuCounter)}}</text></view>
     <view class="card"><text class="subject">{{title}}</text><text class="detail">{{detail}}</text></view>
-    <text wx:if="{{notice}}" class="notice">{{notice}}</text>
+    <text class="{{notice ? 'notice' : 'hidden'}}">{{notice}}</text>
     <view class="controls">
-      <text wx:for="{{options}}" wx:key="key" data-index="{{item.index}}" bindtap="tapOption" class="{{item.selected ? 'option selected' : 'option'}}">{{item.selected ? '› ' : ''}}{{item.label}}</text>
-      <text wx:if="{{!focusLabel && primaryText}}" class="{{!focusLabel && primaryText ? 'primary' : 'hidden'}}" bindtap="primary">{{primaryText}}</text>
+      <text class="{{previousChoice ? 'option' : 'hidden'}}" data-offset="-1" bindtap="tapOption">{{previousChoice}}</text>
+      <text class="{{focusLabel ? 'option selected' : 'hidden'}}" data-offset="0" bindtap="tapOption">› {{focusLabel}}</text>
+      <text class="{{nextChoice ? 'option' : 'hidden'}}" data-offset="1" bindtap="tapOption">{{nextChoice}}</text>
+      <text class="{{!focusLabel && primaryText ? 'primary' : 'hidden'}}" bindtap="primary">{{primaryText}}</text>
     </view>
     <text class="hint">{{hint}}</text>
    </view>
