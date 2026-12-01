@@ -5,16 +5,17 @@
 ## 分享前配置
 
 1. 在 AIUI Studio 导入 [tradewind-todo.aix](tradewind-todo.aix)，创建或使用自己的「信风待办」项目，记下该 AIUI 智能体的正式 ID。
-2. 在灵珠配置好[信风推送插件和工作流](../../plugins/lingzhu/README.md)。在准备和预约两个插件节点，将步骤 1 的 AIUI 智能体 ID 固定填入 `agentId`；在准备节点的服务端私密参数中配置所属开发者的 `developerSk`。发布绑定工作流的灵珠智能体并记下其 ID。
+2. 在灵珠配置好[信风推送插件和工作流](https://github.com/sengmitnick/Tradewind/tree/main/plugins/lingzhu)。在准备和预约两个插件节点，将步骤 1 的 AIUI 智能体 ID 固定填入 `agentId`；在准备节点的服务端私密参数中配置所属开发者的 `developerSk`。发布绑定工作流的灵珠智能体并记下其 ID。
 3. 在示例的 [lib/config.js](src/lib/config.js) 只填写 `workflowAgentId`，值为步骤 2 发布的外层灵珠智能体 ID **字符串**。可以直接编辑 Studio 导入的项目，也可以修改本地源码，用以下命令重新打包后导入。AIX 里只保存这个公开 ID。
 4. 在 Studio 的「构建与提审 → 权限依赖」声明「Rokid 账号信息」，填写用途「将用户确认的定时提醒发送至本人的眼镜」和实际的用户协议、隐私政策，保存并构建部署。眼镜用户在同账号的 Rokid AI App 内完成「三方服务授权」。[Rokid 授权指南](https://github.com/yodaos-project/AIUI/blob/main/documentation/0-guide/account/authorization.md)
 5. 打开展示页，选中「把分享资料发给大家」，单击「同意并预约」。预约结果来自灵珠返回的提醒记录。返回眼镜主页，等到约定时间检查通知。勾选完成只更新本机的待办状态，已经预约的通知仍会投递。
 
 ```sh
-cd examples/tradewind-todo
 aix pack src -o tradewind-todo.aix
 aix list tradewind-todo.aix
 ```
+
+在仓库根目录运行 `npm test` 可验证预约重试和工作流回包处理。测试使用 Node.js 24，无需安装依赖。
 
 ## 应用如何调用插件
 
