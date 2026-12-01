@@ -55,6 +55,7 @@ afterEach(() => {
   for (const close of openDevices) close()
   openDevices.clear()
   delete globalThis.getApp
+  delete globalThis.window
   assert.deepEqual(nativeStorageCalls.splice(0), [], 'page actions must never access native storage')
 })
 
@@ -82,7 +83,9 @@ function glasses() {
   const spoken = []
   const rows = new Map()
   const requests = new Map()
-  const connection = { loseNextScheduleReply: false, accountId: 'alice' }
+  const connection = { loseNextScheduleReply: false, accountId: 'alice', profileReads: 0 }
+  const host = { closes: 0 }
+  globalThis.window = { close() { host.closes++ } }
   let previousPage
   globalThis.getApp = () => {
     if (connection.failNextAppLookup) {
@@ -123,6 +126,7 @@ function glasses() {
     speech: { playTTS: message => spoken.push(message) },
     api: {
       account: { getProfile: async () => {
+        connection.profileReads++
         if (connection.profileGate) await connection.profileGate.promise
         return { data: { accountId: connection.accountId } }
       } },
@@ -168,16 +172,18 @@ function glasses() {
   function launch(query) {
     closePage()
     const opened = Promise.withResolvers()
+    const renders = []
     const page = { ...definition, data: structuredClone(definition.data), setData(update) {
+      renders.push(update)
       Object.assign(this.data, update)
       if (update.busy === false) opened.resolve(page)
     } }
     previousPage = page
     page.onLoad(query)
     page.onShow()
-    return { page, ready: opened.promise }
+    return { page, ready: opened.promise, renders }
   }
-  return { launch, open: query => launch(query).ready, coldStart, spoken, rows, connection, calls: op => calls.filter(input => input.op === op) }
+  return { launch, open: query => launch(query).ready, coldStart, spoken, rows, connection, host, calls: op => calls.filter(input => input.op === op) }
 }
 
 test('voice creation submits the spoken content and time, and incomplete turns persist across pages', async () => {
@@ -309,6 +315,7 @@ test('a wakeup on the home screen uses only the completed utterance to create a 
   assert.equal(keptFocus, true)
   assert.equal(voice.microphones.length, 1)
   assert.equal(keyUp(page, 'Enter'), true, 'consume the synthetic tap when releasing the long press')
+  page.activate({ type: 'tap' })
   assert.equal(mic.stopCount || 0, 0)
   assert.equal(page.data.voiceState, '聆听中')
   assert.equal(mic.interimResults, true)
@@ -611,7 +618,6 @@ test('a swipe previews each real category; one click browses its rows in place a
   const page = await app.open({})
   assert.equal(page.data.focusLabel, '待提醒')
   assert.match(page.data.title, /没有待提醒/)
-  assert.equal(await press(page, 'Backspace'), false)
   await press(page, 'ArrowRight')
   assert.equal(page.data.focusLabel, '提醒记录')
   assert.equal(page.data.title, '下午前寄出')
@@ -637,7 +643,9 @@ test('a swipe previews each real category; one click browses its rows in place a
   await press(page, 'ArrowRight')
   assert.equal(page.data.focusLabel, '全部提醒')
   assert.equal(page.data.title, '早上发资料')
-  assert.equal(await press(page, 'Backspace'), false)
+  assert.equal(app.host.closes, 0)
+  assert.equal(await press(page, 'Backspace'), true)
+  assert.equal(app.host.closes, 1)
   assert.equal(app.calls('prepare').length, 0)
   assert.equal(app.calls('schedule').length, 0)
   assert.equal(app.calls('cancel').length, 0)
@@ -783,7 +791,7 @@ test('showing the same page without a new command always leaves history or cance
     assert.equal(page.data.section, '待提醒')
     assert.equal(page.data.focusLabel, '待提醒')
     assert.equal(page.data.title, pending.content)
-    assert.equal(await press(page, 'Backspace'), false)
+    assert.equal(app.host.closes, 0)
     assert.deepEqual(voice.microphones, [])
     assert.deepEqual(app.spoken, [])
     assert.equal(app.calls('prepare').length, 0)
@@ -801,6 +809,40 @@ test('showing the same page without a new command always leaves history or cance
   await reopen()
   assert.equal(pending.status, 'queued')
 })
+
+for (const phase of ['ready', 'reading profile', 'reading list']) {
+  test('Backspace closes the root exactly once while ' + phase + ', including late responses and the host lifecycle', async () => {
+    const app = glasses()
+    const row = storedReminder('latest', '核对会场时间', 10)
+    app.rows.set(row.id, row)
+    const gate = Promise.withResolvers()
+    if (phase === 'reading profile') app.connection.profileGate = gate
+    if (phase === 'reading list') app.connection.listGate = gate
+    const { page, ready, renders } = app.launch({})
+    if (phase === 'ready') await ready
+    if (phase === 'reading profile') await until(() => app.connection.profileReads === 1, 'the profile read must be pending')
+    if (phase === 'reading list') await until(() => app.calls('list').length === 1, 'the list read must be pending')
+    const renderCount = renders.length
+    const listReads = app.calls('list').length
+    assert.equal(keyUp(page, 'Backspace'), true)
+    assert.equal(app.host.closes, 1)
+    assert.equal(keyUp(page, 'Backspace'), true, 'the closing page must consume repeated Backspace')
+    page.onShow()
+    page.onHide()
+    page.onShow()
+    gate.resolve()
+    await new Promise(resolve => setImmediate(resolve))
+    page.onUnload()
+    assert.equal(app.host.closes, 1)
+    assert.equal(app.connection.profileReads, 1)
+    assert.equal(app.calls('list').length, listReads)
+    assert.deepEqual(renders.slice(renderCount).filter(update => 'title' in update || update.busy === true || update.opening === true), [],
+      'closing must never repaint the startup or render a late response')
+    assert.equal(app.calls('schedule').length, 0)
+    assert.equal(app.calls('cancel').length, 0)
+    assert.deepEqual(app.spoken, [])
+  })
+}
 
 test('clicking a pending row asks about that row in place and only an explicit confirmation cancels it', async () => {
   const app = glasses()
@@ -834,6 +876,85 @@ test('clicking a pending row asks about that row in place and only an explicit c
   assert.deepEqual(app.spoken, [])
 })
 
+test('back unwinds speech, cancellation and the selected reminder one step at a time', async t => {
+  const app = glasses()
+  const voice = voiceHost(t)
+  for (const row of [storedReminder('first', '整理会场', 10), storedReminder('second', '送还麦克风', 20)]) {
+    app.rows.set(row.id, row)
+  }
+  const page = await app.open({})
+  await press(page, 'Enter')
+  await press(page, 'ArrowRight')
+  assert.equal(page.data.counter, '2 / 2')
+  await press(page, 'Enter')
+  assert.equal(page.data.focusLabel, '保留提醒')
+  page.onVoiceWakeup({ preventDefault() {} })
+  voice.microphones[0].result([['我想', false]])
+  assert.equal(await press(page, 'Backspace'), true)
+  assert.equal(page.data.voiceState, '')
+  assert.equal(page.data.focusLabel, '保留提醒')
+  assert.equal(app.host.closes, 0)
+  assert.equal(await press(page, 'Backspace'), true)
+  assert.equal(page.data.section, '待提醒')
+  assert.equal(page.data.title, '送还麦克风')
+  assert.equal(page.data.counter, '2 / 2')
+  assert.equal(app.host.closes, 0)
+  assert.equal(app.calls('cancel').length, 0)
+  assert.equal(await press(page, 'Backspace'), true)
+  assert.equal(page.data.focusLabel, '待提醒')
+  assert.equal(app.host.closes, 0)
+  assert.equal(await press(page, 'Backspace'), true)
+  assert.equal(app.host.closes, 1)
+  assert.equal(app.calls('schedule').length, 0)
+  assert.equal(app.calls('cancel').length, 0)
+})
+
+for (const order of [['key', 'tap'], ['tap', 'key']]) {
+  test('one gesture reported as ' + order.join(' then ') + ' activates the focused reminder only once', async t => {
+    const app = glasses()
+    const row = storedReminder('primary', '领取物料', 10)
+    app.rows.set(row.id, row)
+    const page = await app.open({})
+    const loadedLists = app.calls('list').length
+    let inputTime = Date.now()
+    t.mock.method(Date, 'now', () => inputTime)
+    async function deliver(source) {
+      if (source === 'key') assert.equal(keyUp(page, 'Enter'), true)
+      else page.activate({ type: 'tap' })
+      // Let the first list read finish before the alternate host event arrives.
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    await deliver(order[0])
+    assert.equal(page.data.counter, '1 / 1')
+    assert.equal(page.data.primaryText, '取消这条')
+    assert.equal(app.calls('list').length, loadedLists, 'browsing must reuse the rows already read on the home screen')
+    inputTime += 30
+    await deliver(order[1])
+    assert.equal(page.data.section, '待提醒')
+    assert.equal(page.data.primaryText, '取消这条', 'a duplicate event must not advance to confirmation')
+    inputTime += 1000
+    await deliver(order[1])
+    assert.equal(page.data.focusLabel, '保留提醒', 'a separate tap may open confirmation')
+    assert.equal(app.calls('cancel').length, 0)
+    assert.equal(app.host.closes, 0)
+  })
+}
+
+test('two independent Enter key events can advance a cached category and its item without waiting for tap debounce', async t => {
+  const app = glasses()
+  const row = storedReminder('scheduled', '带上钥匙', 8)
+  app.rows.set(row.id, row)
+  const page = await app.open({})
+  let inputTime = Date.now()
+  t.mock.method(Date, 'now', () => inputTime)
+  await press(page, 'Enter')
+  assert.equal(page.data.primaryText, '取消这条')
+  inputTime += 30
+  await press(page, 'Enter')
+  assert.equal(page.data.focusLabel, '保留提醒')
+  assert.equal(app.calls('cancel').length, 0)
+})
+
 test('a queued reminder in history can be read there without selecting it for cancellation', async () => {
   const app = glasses()
   const row = storedReminder('still-queued', '准备讲稿', -1, 'queued')
@@ -843,7 +964,7 @@ test('a queued reminder in history can be read there without selecting it for ca
   assert.equal(page.data.title, row.content)
   await press(page, 'Enter')
   assert.equal(page.data.focusLabel, '提醒记录')
-  assert.equal(await press(page, 'Backspace'), false)
+  assert.equal(app.host.closes, 0)
   assert.equal(app.calls('cancel').length, 0)
   assert.equal(row.status, 'queued')
 })
@@ -919,6 +1040,8 @@ test('an account timeout remains on the same home and a successful retry restore
   const blocked = await unconfigured.open({})
   assert.match(blocked.data.title, /工作流/)
   assert.equal(unconfigured.calls('list').length, 0)
+  assert.equal(await press(blocked, 'Backspace'), true)
+  assert.equal(unconfigured.host.closes, 1)
 })
 
 test('a late history response from a closed page cannot speak or replace the current home selection', async () => {

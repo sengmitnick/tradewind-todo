@@ -116,10 +116,13 @@ function remember(session, data) {
 
 export default {
   data: {
-    choosing: false, section: '待提醒', title: '正在读取提醒…', detail: '', counter: '', hint: '胜擎未来科技有限公司',
+    opening: true, choosing: false, section: '待提醒', title: '正在读取提醒…', detail: '', counter: '', hint: '胜擎未来科技有限公司',
     primaryText: '', otherText: '', focusLabel: '', notice: '', busy: false, voiceState: '', voiceTranscript: '', voiceCaption: '', voicePulse: 0,
   },
   onLoad(query = {}) {
+    this._closing = false
+    this._active = false
+    this._opening = true
     this._sessionAccount = null
     this._conversation = null
     this._command = launchCommand(query)
@@ -131,6 +134,7 @@ export default {
     this._day = ''
   },
   onShow() {
+    if (this._closing || this._active) return
     this._active = true
     if (!this._command) this._homeIndex = 0
     const query = this._command || { action: 'home' }
@@ -140,6 +144,7 @@ export default {
   onHide() { this.suspend() },
   onUnload() { this.suspend() },
   suspend() {
+    if (!this._active) return
     this._allRows = null
     this._rowSession = null
     this._active = false
@@ -148,22 +153,24 @@ export default {
     this.stopVoice()
     this._rows = []
     this._options = []
-    this.setData({ focusLabel: '', section: '待提醒', counter: '', title: '正在读取提醒…', detail: '', hint: '', primaryText: '', otherText: '', notice: '', busy: false })
+    this._lastClick = null
+    this._shownCancel = null
+    this._opening = false
   },
-  card(stage, title, detail = '', primaryText = '', otherText = '', hint = '', section = '信风提醒', counter = '') {
+  card(stage, title, detail = '', primaryText = '', otherText = '', hint = '', section = '信风提醒', counter = '', options = [], focus = 0) {
     this._stage = stage
-    this._options = []
-    this.setData({ choosing: false, section: section === '信风提醒' ? '待提醒' : section, counter, title, detail, primaryText, otherText, hint: hint || (primaryText ? selectHint : ''), notice: '', focusLabel: '' })
-    if (stage !== 'list' && primaryText) {
-      const options = [['primary', primaryText]]
+    if (!options.length && stage !== 'list' && primaryText) {
+      options = [['primary', primaryText]]
       if (otherText) options.push(['secondary', otherText])
-      this.menu(options)
     }
-  },
-  menu(options, focus = 0) {
     this._options = options
-    this._focus = Math.max(0, Math.min(focus, options.length - 1))
-    this.drawMenu()
+    this._focus = focus
+    this.setData({
+      opening: Boolean(this._opening && stage === 'home' && !this._allRows && !this._homeError),
+      choosing: stage !== 'home' && options.length > 0, focusLabel: options[focus]?.[1] || '',
+      section: section === '信风提醒' ? '待提醒' : section, counter, title, detail, primaryText, otherText,
+      hint: hint || (primaryText ? selectHint : ''), notice: stage === 'list' ? this._notice : '',
+    })
   },
   drawMenu() {
     this.setData({ focusLabel: this._options[this._focus][1], choosing: this._stage !== 'home' })
@@ -178,11 +185,10 @@ export default {
     const empty = view === 'pending' ? '当前没有待提醒事项' : '没有符合条件的提醒'
     const title = this._homeError ? '暂时读不到提醒' : first?.content || (rows ? empty : '正在读取提醒…')
     const detail = this._homeError || (first ? clock(first.sendAt) + ' · ' + statusText(first) : '')
-    let hint = rows || this._homeError ? '滑动换分类 · 单击浏览 · 语音新建' : '胜擎未来科技有限公司'
+    let hint = rows || this._homeError ? '滑动分类 · 单击浏览 · 长按说话 · 双击退出' : (this._opening ? '胜擎未来科技有限公司' : '')
     if (pos === mainMenu.length) hint = '单击重新读取'
     this.card('home', title, detail, '', '', hint,
-      names[view], rows?.length ? '1 / ' + rows.length : '')
-    this.menu(options, pos)
+      names[view], rows?.length ? rows.length + ' 条' : '', options, pos)
     if (rows && this._rowSession) remember(this._rowSession, { ids: rows.map(row => row.id), view, position: 0 })
   },
   returnToCategories() {
@@ -308,6 +314,7 @@ export default {
       if (spoken) say(hint)
     } finally {
       if (current()) {
+        this._opening = false
         this._running = false
         this.setData({ busy: false })
         if (spoken && this._stage === 'draft') this.listen()
@@ -377,6 +384,7 @@ export default {
     await this.refreshAfterChange(ctx, 'pending', '已预约', confirmed.content, confirmed.reminderId)
   },
   async refreshAfterChange(ctx, view, title, content, focusId) {
+    this._allRows = null
     try { await this.loadList(ctx, view, '', title, true, focusId) }
     catch {
       if (ctx.current()) this.card('refresh', title, content, '刷新列表', '提醒记录', '操作已确认，列表暂未刷新。')
@@ -435,7 +443,7 @@ export default {
     const section = names[group]
     if (!row) {
       const title = group === 'pending' ? '当前没有待提醒事项' : '没有符合条件的提醒'
-      this.card('list', title, this._notice || '', '返回分类', '', '单击返回分类', section)
+      this.card('list', title, this._notice || '', '返回分类', '', '双击返回分类', section)
       return
     }
     const counter = (this._position + 1) + ' / ' + this._rows.length
@@ -443,8 +451,7 @@ export default {
     if (group === 'matches') actionLabel = '选择这条'
     else if (group === 'pending' && row.canCancel) actionLabel = '取消这条'
     this.card('list', row.content, clock(row.sendAt) + ' · ' + statusText(row),
-      actionLabel, '', '滑动翻条 · 单击' + actionLabel, section, counter)
-    this.setData({ notice: this._notice })
+      actionLabel, '', '滑动翻条 · 单击' + actionLabel + ' · 双击返回', section, counter)
   },
   async cancelIntent(action, query, ctx, selected) {
     const snapshot = recent(ctx.session)
@@ -510,11 +517,24 @@ export default {
     this.askCancel(ctx, matches[0])
   },
   askCancel(ctx, row) {
-    this._shownCancel = { id: row.id, accountId: ctx.accountId }
+    this._shownCancel = { id: row.id, accountId: ctx.accountId, from: this._stage }
     remember(ctx.session, { cancelId: row.id })
-    this.card('confirm', row.content, clock(row.sendAt), '确认取消', '保留提醒', selectHint, '取消这条提醒？')
-    this.menu([['secondary','保留提醒'], ['primary','确认取消']])
-    ctx.say('确认取消' + clock(row.sendAt) + '的' + row.content + '吗？')
+    this.card('confirm', row.content, clock(row.sendAt), '确认取消', '保留提醒', selectHint, '取消这条提醒？', '',
+      [['secondary','保留提醒'], ['primary','确认取消']])
+    ctx.say?.('确认取消' + clock(row.sendAt) + '的' + row.content + '吗？')
+  },
+  keepReminder() {
+    const { id, from } = this._shownCancel
+    this._shownCancel = null
+    const ctx = { accountId: this._account, session: this._rowSession }
+    remember(ctx.session, {})
+    if (from === 'home') return this.returnToCategories()
+    if (from === 'list' && this._rowAccount === ctx.accountId && this._rows.length) {
+      return this.present(ctx, this._rows, this._group, this._notice, this._rows[this._position].id)
+    }
+    this._view = 'pending'
+    this._day = ''
+    this.present(ctx, viewReminders(this._allRows, 'pending'), 'pending', '', id)
   },
   primary() {
     if (this._running) return
@@ -532,43 +552,65 @@ export default {
   },
   secondary() {
     if (this._stage === 'legacy') return this.navigate({ action: 'abandonRetry' })
-    if (this._stage === 'confirm') return this.navigate({ action: 'dismiss' })
+    if (this._stage === 'confirm') return this.keepReminder()
     return this.navigate({ action: this.data.otherText === '提醒记录' ? 'history' : 'upcoming' })
   },
   selectCancellation() {
     const row = this._rows[this._position]
-    if (row?.canCancel) {
-      return this.navigate({action: 'cancel', index: this._position + 1}, {id: row.id, accountId: this._rowAccount})
-    }
+    if (row?.canCancel) this.askCancel({ accountId: this._rowAccount, session: this._rowSession }, row)
   },
   releaseHomeRead() {
     // Navigation can proceed while a read-only home refresh is waiting for the network.
-    if (this._running && this._stage === 'home') {
+    if (this._running && this._isHome && this._stage === 'home') {
       this._epoch++
       this._running = false
       this.setData({busy: false})
     }
   },
   choose(index) {
-    if (!this._active || this.data.voiceState) return
+    if (!this._active || this._running || this.data.voiceState) return
     const key = this._options?.[index]?.[0]
     if (key === undefined) return
-    this.releaseHomeRead()
-    if (this._running) return
     switch (key) {
       case 'primary': return this.primary()
       case 'secondary': return this.secondary()
-      default: return this.navigate({action: key === 'pending' ? 'upcoming' : key})
+      default:
+        if (homeViews.includes(key) && this._allRows) {
+          this._isHome = false
+          this._view = key
+          this._day = ''
+          return this.present({ accountId: this._account, session: this._rowSession }, viewReminders(this._allRows, key), key)
+        }
+        return this.navigate({ action: key === 'pending' ? 'upcoming' : key })
     }
   },
   activate() {
-    if (!this._active || this.data.voiceState) return
+    return this.clickSelection('tap')
+  },
+  clickSelection(source) {
+    if (!this._active || this._closing) return
+    const now = Date.now()
+    if (now < this._voiceGuardUntil) return
+    // Some hosts deliver one temple click as both Enter and a focused element tap.
+    if (this._lastClick && this._lastClick.source !== source && now - this._lastClick.time < 250) {
+      this._lastClick = null
+      return
+    }
+    this._lastClick = { source, time: now }
+    if (this.data.voiceState) return this._stopMic?.finish?.()
+    if (this._running) return
     if (this._options?.length) return this.choose(this._focus)
     if (this.data.primaryText) return this.primary()
   },
   back() {
     if (this.data.voiceState) { this.stopVoice(); return true }
-    if (this._stage === 'home' || this._stage === 'setup' || (this._stage === 'error' && this._isHome) || !this._active) return false
+    if (this._isHome || this._stage === 'setup' || this._stage === 'debug') {
+      if (typeof window === 'undefined' || typeof window.close !== 'function') return false
+      this._closing = true
+      try { window.close() } catch { this._closing = false; return false }
+      this.suspend()
+      return true
+    }
     if (this._running) {
       if (['create', 'retry', 'confirmCancel'].includes(this._lastAction?.action)) {
         this.setData({hint: '正在提交，请稍候。'})
@@ -576,14 +618,10 @@ export default {
       }
       this._epoch++
       this._running = false
-      this.navigate({action: 'home'})
-      return true
+      this.setData({ busy: false })
     }
-    switch (this._stage) {
-      case 'list': this.returnToCategories(); break
-      case 'confirm': this.navigate({ action: 'dismiss' }); break
-      default: this.navigate({ action: 'home' })
-    }
+    if (this._stage === 'confirm') this.keepReminder()
+    else this.returnToCategories()
     return true
   },
   move(step) {
@@ -601,10 +639,13 @@ export default {
       this._model = null
     }
     this._voiceTurn = (this._voiceTurn || 0) + 1
-    this.setData({ voiceState: '', voiceTranscript: '', voiceCaption: '', voicePulse: 0 })
+    if (this.data.voiceState) {
+      this._voiceGuardUntil = Date.now() + 650
+      this.setData({ voiceState: '', voiceTranscript: '', voiceCaption: '', voicePulse: 0 })
+    }
   },
   listen() {
-    if (this._running || !this._active || !this.data.voiceEnabled || this.data.voiceState) return
+    if ((this._running && !this._isHome) || !this._active || !this.data.voiceEnabled || this.data.voiceState) return
     this.stopVoice()
     const turn = this._voiceTurn
     const current = () => this._active && this._voiceTurn === turn
@@ -628,6 +669,7 @@ export default {
           } })
           if (!current() || !command) return
           this.stopVoice()
+          this.releaseHomeRead()
           await this.run(command)
         } catch (error) {
           const message = error?.message || ''
@@ -647,36 +689,32 @@ export default {
       this._stopMic?.refresh?.()
       return
     }
-    this.releaseHomeRead()
-    if (this._running || this.data.voiceState) return
+    if (this._running && !this._isHome) return
     event?.preventDefault?.()
     this._voiceGuardUntil = Date.now() + 650
     this.listen()
   },
   onKeyUp(event) {
+    if (this._closing) { event.preventDefault(); return }
     if (!this._active) return
     if (event.code === 'Backspace') {
+      if (event.repeat) { event.preventDefault(); return }
       if (this.back()) event.preventDefault()
       return
     }
     const step = ['ArrowDown','ArrowRight'].includes(event.code) ? 1 : ['ArrowUp','ArrowLeft'].includes(event.code) ? -1 : 0
     if (event.code !== 'Enter' && !step) return
     event.preventDefault()
-    if (event.code === 'Enter' && Date.now() < this._voiceGuardUntil) return
-    if (this.data.voiceState) {
-      if (event.code === 'Enter') this._stopMic?.finish?.()
-      return
-    }
-    if (this._running && this._stage !== 'home') return
+    if (event.repeat) return
+    if (event.code === 'Enter') return this.clickSelection('key')
+    if (this.data.voiceState || this._running) return
     if (this._options?.length) {
-      if (!step) return this.choose(this._focus)
       const index = (this._focus + step + this._options.length) % this._options.length
       if (this._stage === 'home') return this.showHome(index)
       this._focus = index
       return this.drawMenu()
     }
-    if (this._stage === 'list' && step) return this.move(step)
-    if (!step && this.data.primaryText) return this.primary()
+    if (this._stage === 'list') return this.move(step)
   },
 }
 </script>
@@ -684,12 +722,15 @@ export default {
 <page>
   <view class="home">
     <view class="{{voiceState ? 'surface behind' : 'surface'}}">
-      <view class="head"><text class="brand">信风提醒</text></view>
+      <view class="head">
+        <text class="brand">信风提醒</text>
+        <view ink:if="{{opening}}" class="opening-line"></view>
+      </view>
       <view class="section-line"><text class="label">{{counter ? section + '  ·  ' + counter : section}}</text></view>
       <view class="subject-line"><text class="subject">{{title}}</text></view>
       <view class="meta-line"><text class="meta">{{detail}}</text></view>
       <view class="action-line" bindtap="activate">
-        <text class="action">{{choosing ? '› ' + focusLabel : notice || hint}}</text>
+        <text class="action">{{choosing ? '› ' + focusLabel + '　' + hint : notice || hint}}</text>
       </view>
     </view>
     <view ink:if="{{voiceState}}" class="voice-panel">
@@ -708,7 +749,9 @@ page { width:100%; height:100%; background-color:#000; color:#a8ffb7; }
 .home { position:relative; width:480px; height:352px; min-width:100%; max-width:100%; min-height:100%; max-height:100%; overflow:hidden; }
 .surface { width:100%; height:100%; box-sizing:border-box; padding:12px 24px; display:flex; flex-direction:column; justify-content:center; overflow:hidden; }
 .head,.section-line,.subject-line,.meta-line,.action-line { width:100%; box-sizing:border-box; flex-shrink:0; overflow:hidden; }
-.head { height:34px; margin-bottom:14px; border-bottom:1px solid #376a40; }
+.head { position:relative; height:34px; margin-bottom:14px; border-bottom:1px solid #376a40; }
+.opening-line { position:absolute; bottom:0; width:25%; height:2px; background-color:#a8ffb7; animation:opening-scan 1.2s ease-in-out infinite alternate; }
+@keyframes opening-scan { from { transform:translateX(0); } to { transform:translateX(300%); } }
 .section-line { height:26px; }
 .subject-line { height:62px; margin-top:6px; }
 .meta-line { height:24px; margin-top:4px; }
