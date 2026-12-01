@@ -49,6 +49,7 @@ function glasses() {
         if (!requests.has(input.operationId)) requests.set(input.operationId, 'request-' + (requests.size + 1))
         return { requestId: requests.get(input.operationId) }
       case 'schedule': {
+        if (connection.scheduleError) return { error: connection.scheduleError }
         const { requestId, accountId, content, sendAt } = input
         const id = 'notification-' + requestId
         if (!rows.has(id)) rows.set(id, { id, requestId, accountId, content, sendAt, status: 'queued', canCancel: true })
@@ -219,6 +220,43 @@ test('a lost schedule acknowledgement reuses the original requestId and time fro
   assert.ok(original.requestId)
   assert.equal(app.rows.size, 1)
   assert.equal((await app.open({ action: 'upcoming' })).data.title, '带充电线')
+})
+
+test('read, next and previous speak the original numbered results across pages even after an earlier reminder arrives', async () => {
+  const app = glasses()
+  for (const [content, delay] of [['上台分享', 25], ['回答问题', 40], ['归还麦克风', 65]]) {
+    await app.open({ action: 'create', content, sendAt: future(delay) })
+  }
+  assert.equal((await app.open({ action: 'upcoming' })).data.title, '上台分享')
+  const [first] = app.rows.values()
+  app.rows.set('new', { ...first, id: 'new', content: '布置场地', sendAt: future(5) })
+  for (const [cmd, title, counter] of [
+    [{ action: 'next' }, '回答问题', '2 / 3'],
+    [{ action: 'read', index: 3 }, '归还麦克风', '3 / 3'],
+    [{ action: 'previous' }, '回答问题', '2 / 3'],
+  ]) {
+    const page = await app.open(cmd)
+    assert.equal(page.data.title, title)
+    assert.equal(page.data.counter, counter)
+    assert.ok(app.spoken.at(-1).includes(title))
+  }
+})
+
+test('a definitive quota rejection allows a new request; abandoning an uncertain retry keeps its remote reminder', async () => {
+  const app = glasses()
+  const create = content => app.open({ action: 'create', content, delaySeconds: 600 })
+  app.connection.scheduleError = 'monthly_quota_exceeded'
+  await create('购买电池')
+  assert.ok(app.spoken.at(-1).includes('额度'))
+  assert.equal(app.rows.size, 0)
+  app.connection.scheduleError = ''
+  app.connection.loseNextScheduleReply = true
+  await create('检查投影')
+  assert.equal(app.rows.size, 1)
+  await app.open({ action: 'abandonRetry' })
+  await create('结束直播')
+  assert.deepEqual([...app.rows.values()].map(row => [row.content, row.status]), [['检查投影', 'queued'], ['结束直播', 'queued']])
+  assert.equal(app.calls('cancel').length, 0)
 })
 
 test('history and overdue read current delivery state and confirmation cannot cancel a dispatched or foreign reminder', async () => {
