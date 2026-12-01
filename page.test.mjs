@@ -265,12 +265,36 @@ function voiceHost(t, toolsByUtterance = {}) {
 
 const emptyVoiceLaunch = { action: '创建提醒', content: null, delaySeconds: null, sendAt: null }
 
-test('the real host create command starts speech hands-free and uses only the final utterance to create a reminder', async t => {
+test('opening the app, even when the host routes an empty create, silently shows upcoming reminders', async t => {
+  const voice = voiceHost(t)
+  const app = glasses()
+  const row = storedReminder('upcoming', '取会场胸卡', 7)
+  app.rows.set(row.id, row)
+  const openings = ['打开', '进入', '启动'].flatMap(verb =>
+    ['信风提醒', '信封提醒'].map(name => ({ action: verb + name })))
+  for (const query of [
+    {}, { action: null, content: null, delaySeconds: null, sendAt: null },
+    emptyVoiceLaunch, { ...emptyVoiceLaunch, action: 'create' },
+    { ...emptyVoiceLaunch, action: 'create', content: '打开信封提醒' }, ...openings,
+  ]) {
+    const page = await app.open(query)
+    assert.equal(page.data.title, row.content, JSON.stringify(query))
+    assert.equal(page.data.focusLabel, '待提醒', JSON.stringify(query))
+    assert.deepEqual(app.spoken, [])
+    assert.equal(voice.microphones.length, 0)
+    assert.equal(app.calls('prepare').length, 0)
+    assert.equal(app.calls('schedule').length, 0)
+    assert.equal(app.calls('cancel').length, 0)
+  }
+})
+
+test('a wakeup on the home screen uses only the completed utterance to create a reminder', async t => {
   const utterance = '三十秒后提醒我收拾投影仪'
   const voice = voiceHost(t, { [utterance]: ['create_reminder', { content: '收拾投影仪', delaySeconds: 30 }] })
   const app = glasses()
-  const { page } = app.launch(emptyVoiceLaunch)
-  await until(() => voice.microphones.length === 1, 'opening a voice create command must start recognition')
+  const page = await app.open({})
+  page.onVoiceWakeup({ preventDefault() {} })
+  await until(() => voice.microphones.length === 1, 'voice wakeup must start recognition')
   assert.equal(app.calls('prepare').length, 0)
   assert.equal(app.calls('schedule').length, 0)
   const [mic] = voice.microphones
@@ -293,23 +317,28 @@ test('the real host create command starts speech hands-free and uses only the fi
   assert.ok(voice.models[0].destroyed)
 })
 
-test('missing reminder time is collected in a second speech turn without a temple press or another wakeup', async t => {
-  const first = '提醒我带充电线'
-  const second = '十分钟后'
+test('an in-app request to create a reminder prompts for both missing fields hands-free', async t => {
+  const first = '创建提醒'
+  const second = '带充电线'
+  const third = '十分钟后'
   const voice = voiceHost(t, {
-    [first]: ['create_reminder', { content: '带充电线' }],
-    [second]: ['create_reminder', { delaySeconds: 600 }],
+    [first]: ['create_reminder', {}],
+    [second]: ['create_reminder', { content: '带充电线' }],
+    [third]: ['create_reminder', { delaySeconds: 600 }],
   })
   const app = glasses()
-  const { page } = app.launch(emptyVoiceLaunch)
+  const page = await app.open({})
+  page.onVoiceWakeup({ preventDefault() {} })
   await until(() => voice.microphones.length === 1, 'the first turn did not start')
   voice.microphones[0].say(first)
   await until(() => voice.microphones.length === 2, 'the follow-up did not start automatically')
   assert.equal(app.calls('prepare').length, 0)
   assert.equal(app.calls('schedule').length, 0)
   voice.microphones[1].say(second)
+  await until(() => voice.microphones.length === 3, 'the time follow-up did not start automatically')
+  assert.equal(app.calls('prepare').length, 0)
+  voice.microphones[2].say(third)
   await until(() => !page.data.busy && page.data.title === '带充电线', 'the reminder was not created')
-  assert.deepEqual(voice.heard, [first, second])
   assert.equal(app.calls('prepare').length, 1)
   assert.equal(app.calls('schedule').length, 1)
   assert.equal(app.calls('schedule')[0].content, '带充电线')
@@ -533,7 +562,7 @@ async function choose(page, label) {
   assert.equal(await press(page, 'Enter'), true)
 }
 
-test('temple gestures can leave an empty home, browse distinct history and overdue views, and return home', async () => {
+test('a swipe previews each real category; one click browses its rows in place and back returns to that category', async () => {
   const app = glasses()
   for (const row of [
     storedReminder('a', '早上发资料', -60, 'sent'),
@@ -541,43 +570,47 @@ test('temple gestures can leave an empty home, browse distinct history and overd
     storedReminder('c', '刚刚收到', -5, 'opened'),
   ]) app.rows.set(row.id, row)
   const page = await app.open({})
-  assert.match(page.data.title, /没有待提醒/)
   assert.equal(page.data.focusLabel, '待提醒')
-  assert.match(page.data.hint, /滑动/)
-  assert.match(page.data.hint, /单击/)
-  assert.equal(page.data.previousChoice, '')
-  assert.equal(page.data.nextChoice, '提醒记录')
-  assert.equal(await press(page, 'Backspace'), false, 'the host can leave from home')
-  await choose(page, '待提醒')
   assert.match(page.data.title, /没有待提醒/)
-  assert.equal(await press(page, 'Backspace'), true)
-  await choose(page, '提醒记录')
+  assert.equal(await press(page, 'Backspace'), false)
+  await press(page, 'ArrowRight')
+  assert.equal(page.data.focusLabel, '提醒记录')
+  assert.equal(page.data.title, '下午前寄出')
+  await press(page, 'Enter')
   assert.equal(page.data.title, '下午前寄出')
   assert.equal(page.data.counter, '1 / 3')
-  assert.equal(await press(page, 'ArrowDown'), true)
+  await press(page, 'ArrowRight')
   assert.equal(page.data.title, '刚刚收到')
-  assert.equal(await press(page, 'ArrowUp'), true)
-  assert.equal(page.data.title, '下午前寄出')
+  await press(page, 'ArrowRight')
+  assert.equal(page.data.title, '早上发资料')
   assert.equal(await press(page, 'Backspace'), true)
-  await choose(page, '已到点')
-  assert.equal(page.data.counter, '1 / 2')
+  assert.equal(page.data.focusLabel, '提醒记录')
+  await press(page, 'ArrowRight')
+  assert.equal(page.data.focusLabel, '已到点')
   assert.equal(page.data.title, '刚刚收到')
   await press(page, 'Enter')
-  assert.equal(page.data.title, '刚刚收到')
-  assert.equal(await press(page, 'Backspace'), true)
   assert.equal(page.data.counter, '1 / 2')
-  assert.equal(await press(page, 'Backspace'), true)
+  await press(page, 'ArrowRight')
+  assert.equal(page.data.title, '早上发资料')
+  // Delivered items have no separate detail or cancellation screen.
+  await press(page, 'Enter')
+  assert.equal(page.data.focusLabel, '已到点')
+  await press(page, 'ArrowRight')
+  assert.equal(page.data.focusLabel, '全部提醒')
+  assert.equal(page.data.title, '早上发资料')
   assert.equal(await press(page, 'Backspace'), false)
+  assert.equal(app.calls('prepare').length, 0)
   assert.equal(app.calls('schedule').length, 0)
   assert.equal(app.calls('cancel').length, 0)
+  assert.deepEqual(app.spoken, [])
 })
 
 test('a speech timeout or an explicitly dismissed recording cannot create a reminder from a late result', async t => {
   const utterance = '半小时后提醒我收音响'
   const voice = voiceHost(t, { [utterance]: ['create_reminder', { content: '收音响', delaySeconds: 1800 }] })
   const app = glasses()
-  const { page } = app.launch(emptyVoiceLaunch)
-  await until(() => voice.microphones.length === 1, 'voice create did not open the mic')
+  const { page } = app.launch({ ...emptyVoiceLaunch, content: '收音响' })
+  await until(() => voice.microphones.length === 1, 'a host command with an explicit item must listen for its missing time')
   const initial = voice.microphones[0]
   const staleResult = initial.onresult
   initial.onerror?.({ error: 'no-speech' })
@@ -598,130 +631,192 @@ test('a speech timeout or an explicitly dismissed recording cannot create a remi
   assert.equal(app.calls('schedule').length, 0)
 })
 
-test('temple cancellation defaults to keeping the selected reminder and rechecks its immutable id', async () => {
+test('a hidden page discards late speech callbacks and returning to it quietly refreshes the same home', async t => {
+  const utterance = '三分钟后提醒我取杯子'
+  const voice = voiceHost(t, { [utterance]: ['create_reminder', { content: '取杯子', delaySeconds: 180 }] })
+  const app = glasses()
+  const page = await app.open({})
+  page.onVoiceWakeup({ preventDefault() {} })
+  const [mic] = voice.microphones
+  mic.result([['三分钟', false]])
+  const lateResult = mic.onresult
+  const lateEnd = mic.onend
+  page.onHide()
+  const actual = storedReminder('arrived-while-hidden', '拿移动电源', 3)
+  app.rows.set(actual.id, actual)
+  page.onShow()
+  lateResult({ resultIndex: 0, results: [Object.assign([{ transcript: utterance }], { isFinal: true })] })
+  lateEnd()
+  await until(() => !page.data.busy && page.data.title === actual.content, 'resume must show the latest cloud item')
+  assert.deepEqual(voice.heard, [])
+  assert.equal(voice.microphones.length, 1)
+  assert.deepEqual(app.spoken, [])
+  assert.equal(app.calls('prepare').length, 0)
+  assert.equal(app.calls('schedule').length, 0)
+})
+
+test('showing the same page without a new command always leaves history or cancellation for the quiet upcoming home', async t => {
+  const voice = voiceHost(t)
+  const app = glasses()
+  const pending = storedReminder('upcoming', '签到', 10)
+  const sent = storedReminder('delivered', '领取资料', -20, 'sent')
+  app.rows.set(pending.id, pending)
+  app.rows.set(sent.id, sent)
+  const page = await app.open({})
+
+  async function reopen() {
+    const reads = app.calls('list').length
+    page.onHide()
+    page.onShow()
+    await until(() => !page.data.busy && app.calls('list').length > reads, 'onShow must read the current account’s reminders')
+    assert.equal(page.data.section, '待提醒')
+    assert.equal(page.data.focusLabel, '待提醒')
+    assert.equal(page.data.title, pending.content)
+    assert.equal(await press(page, 'Backspace'), false)
+    assert.deepEqual(voice.microphones, [])
+    assert.deepEqual(app.spoken, [])
+    assert.equal(app.calls('prepare').length, 0)
+    assert.equal(app.calls('schedule').length, 0)
+    assert.equal(app.calls('cancel').length, 0)
+  }
+
+  await press(page, 'ArrowRight')
+  assert.equal(page.data.focusLabel, '提醒记录')
+  assert.equal(page.data.title, sent.content)
+  await reopen()
+  await press(page, 'Enter')
+  await press(page, 'Enter')
+  assert.equal(page.data.focusLabel, '保留提醒')
+  await reopen()
+  assert.equal(pending.status, 'queued')
+})
+
+test('clicking a pending row asks about that row in place and only an explicit confirmation cancels it', async () => {
   const app = glasses()
   const first = storedReminder('a', '去取快递', 10)
   const second = storedReminder('b', '去取快递', 20)
   app.rows.set(first.id, first)
   app.rows.set(second.id, second)
-  const page = await app.open({})
-  await choose(page, '待提醒')
-  await press(page, 'ArrowDown')
-  assert.equal(page.data.counter, '2 / 2')
-  await press(page, 'Enter')
-  assert.equal(app.calls('cancel').length, 0)
-  await choose(page, '取消这条')
-  assert.equal(page.data.focusLabel, '保留提醒')
-  await press(page, 'Enter')
-  assert.equal(app.calls('cancel').length, 0)
-  assert.equal(second.status, 'queued')
-
-  // The user selects the same row again, and another reminder arrives before confirmation.
-  const list = await app.open({})
-  await choose(list, '待提醒')
-  await press(list, 'ArrowDown')
-  await press(list, 'Enter')
-  await choose(list, '取消这条')
-  app.rows.set('earlier', storedReminder('earlier', first.content, 5))
-  await choose(list, '确认取消')
+  for (const cancel of [false, true]) {
+    const page = await app.open({})
+    await press(page, 'Enter')
+    await press(page, 'ArrowRight')
+    assert.equal(page.data.counter, '2 / 2')
+    await press(page, 'Enter')
+    assert.equal(page.data.focusLabel, '保留提醒')
+    assert.equal(page.data.title, second.content)
+    assert.equal(app.calls('cancel').length, 0)
+    if (cancel) {
+      // Preserve the selected id even if a new, earlier reminder shifts the visible order.
+      app.rows.set('earlier', storedReminder('earlier', first.content, 5))
+      await choose(page, '确认取消')
+    } else {
+      await press(page, 'Enter')
+      assert.equal(app.calls('cancel').length, 0)
+      assert.equal(second.status, 'queued')
+    }
+  }
   assert.deepEqual(app.calls('cancel'), [{ op: 'cancel', accountId: 'alice', id: second.id }])
   assert.equal(first.status, 'queued')
   assert.equal(second.status, 'cancelled')
-})
-
-test('temple navigation offers browsing and cannot create a reminder from a history item', async () => {
-  const app = glasses()
-  const previous = storedReminder('delivered', '拿蓝色工具箱', -25, 'sent')
-  app.rows.set(previous.id, previous)
-  const page = await app.open({})
-  const labels = async () => {
-    const visited = []
-    while (page.data.focusLabel && !visited.includes(page.data.focusLabel)) {
-      visited.push(page.data.focusLabel)
-      await press(page, 'ArrowDown')
-    }
-    return visited
-  }
-  assert.deepEqual(await labels(), ['待提醒', '提醒记录', '已到点', '全部提醒'])
-  await choose(page, '提醒记录')
-  await press(page, 'Enter')
-  assert.equal(page.data.title, previous.content)
-  assert.ok((await labels()).every(label => !/再提醒|新建|创建|计时/.test(label)))
-  await press(page, 'Enter')
-  assert.equal(app.calls('prepare').length, 0)
   assert.equal(app.calls('schedule').length, 0)
   assert.deepEqual(app.spoken, [])
 })
 
-test('the registered full-screen entry keeps the startup view until profile and real reminders are available', async () => {
+test('a queued reminder in history can be read there without selecting it for cancellation', async () => {
+  const app = glasses()
+  const row = storedReminder('still-queued', '准备讲稿', -1, 'queued')
+  app.rows.set(row.id, row)
+  const page = await app.open({})
+  await choose(page, '提醒记录')
+  assert.equal(page.data.title, row.content)
+  await press(page, 'Enter')
+  assert.equal(page.data.focusLabel, '提醒记录')
+  assert.equal(await press(page, 'Backspace'), false)
+  assert.equal(app.calls('cancel').length, 0)
+  assert.equal(row.status, 'queued')
+})
+
+test('one registered full-screen layout displays the upcoming reminder as the initial cloud read completes', async () => {
   const appJson = JSON.parse(readFileSync(new URL('./src/app.json', import.meta.url), 'utf8'))
   assert.equal(appJson.entryPagePath, 'pages/index/index')
-  assert.ok(appJson.pages.includes(appJson.entryPagePath))
+  assert.deepEqual(appJson.pages, [appJson.entryPagePath])
   const source = readFileSync(new URL(pageUrl), 'utf8')
   const pageDefinition = source.match(/<script def>([\s\S]*?)<\/script>/)[1]
-  const startup = source.match(/<page>[\s\S]*?class="\{\{booting \? 'hidden'/)[0]
-  const startupText = Array.from(startup.matchAll(/<text\b[^>]*>(.*?)<\/text>/gs), match => match[1])
-  assert.deepEqual(startupText, ['信风提醒', '胜擎未来科技有限公司'])
   assert.equal(JSON.parse(pageDefinition).target, '_blank')
-
+  const template = source.match(/<page>([\s\S]*?)<\/page>/)[1]
+  const ancestors = []
+  let roots = 0, titles = 0
+  for (const [token] of template.matchAll(/<view\b[^>]*>|<\/view>|\{\{\s*title\s*\}\}/g)) {
+    if (token.startsWith('<view')) {
+      if (!ancestors.length) roots++
+      ancestors.push(token)
+    } else if (token === '</view>') ancestors.pop()
+    else {
+      titles++
+      assert.doesNotMatch(ancestors.join(' '), /\bbooting\b/, 'the main title must stay visible during startup')
+    }
+  }
+  assert.equal(roots, 1, 'all page states use one root view')
+  assert.equal(titles, 1, 'all page states share the same title')
+  assert.match(template, /信风提醒/)
   const app = glasses()
   const profileGate = app.connection.profileGate = Promise.withResolvers()
   const listGate = app.connection.listGate = Promise.withResolvers()
   const pending = storedReminder('pending', '拿会议资料', 15)
   app.rows.set(pending.id, pending)
   const { page, ready } = app.launch({})
-  assert.equal(page.data.booting, true)
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(app.calls('list').length, 0)
   profileGate.resolve()
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(app.calls('list').length, 1)
-  assert.equal(page.data.booting, true)
+  assert.deepEqual(app.spoken, [])
   listGate.resolve()
   await ready
-  assert.equal(page.data.booting, false)
   assert.equal(page.data.focusLabel, '待提醒')
   assert.equal(page.data.title, pending.content)
   assert.deepEqual(app.spoken, [])
 })
 
-test('failed and unconfigured launches leave the startup view, and the wearer can retry after reconnecting', async t => {
+test('an account timeout remains on the same home and a successful retry restores the upcoming category', async t => {
   const app = glasses()
   const profileGate = app.connection.profileGate = Promise.withResolvers()
   const { page, ready } = app.launch({})
   await new Promise(resolve => setImmediate(resolve))
   profileGate.reject(Error('account_profile_timeout'))
   await ready
-  assert.equal(page.data.booting, false)
   assert.match(page.data.detail + page.data.title, /超时/)
   app.connection.profileGate = null
   await choose(page, '重新读取')
   assert.match(page.data.title, /没有待提醒/)
+  assert.equal(page.data.focusLabel, '待提醒')
   assert.equal(app.calls('list').length, 1)
 
   setWorkflowReady(false)
   t.after(() => setWorkflowReady(true))
   const unconfigured = glasses()
   const blocked = await unconfigured.open({})
-  assert.equal(blocked.data.booting, false)
   assert.match(blocked.data.title, /工作流/)
   assert.equal(unconfigured.calls('list').length, 0)
 })
 
-test('the back gesture leaves a slow history read and its late response cannot replace the home view', async () => {
+test('a late history response from a closed page cannot speak or replace the current home selection', async () => {
   const app = glasses()
   const past = storedReminder('past', '之前的事项', -1, 'sent')
   const current = storedReminder('now', '接下来的事项', 30)
   app.rows.set(past.id, past)
   app.rows.set(current.id, current)
-  const page = await app.open({})
   const listGate = app.connection.listGate = Promise.withResolvers()
-  await choose(page, '提醒记录')
-  assert.equal(page.data.busy, true)
-  assert.equal(await press(page, 'Backspace'), true)
+  app.launch({ action: 'history' })
+  await until(() => app.calls('list').length === 1, 'history must begin reading')
+  const visible = await app.open({})
+  assert.equal(visible.data.title, current.content)
   listGate.resolve()
   await new Promise(resolve => setImmediate(resolve))
-  assert.equal(page.data.busy, false)
-  assert.equal(page.data.title, current.content)
-  assert.equal(await press(page, 'Backspace'), false)
+  assert.equal(visible.data.title, current.content)
+  assert.equal(visible.data.focusLabel, '待提醒')
+  assert.deepEqual(app.spoken, [])
+  assert.equal(app.calls('schedule').length, 0)
+  assert.equal(app.calls('cancel').length, 0)
 })
