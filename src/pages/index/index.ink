@@ -1,16 +1,7 @@
 <script def>
 {
   "navigationBarTitleText": "信风提醒",
-  "target": "_blank",
-  "description": "在同一个首页处理用户明确要求的提醒操作。仅打开应用时优先启动整个智能体；若通过本工具启动，action 传 home，省略其他字段。",
-  "schema": {"data": {"type": "object", "required": ["action"], "properties": {
-    "action": {"type":"string","enum":["home","create","upcoming","history","overdue","all","read","next","previous","cancel","confirmCancel","dismiss","retry","abandonRetry"],"description":"home 打开首页。其他动作用于创建提醒、查询待提醒、查看提醒记录、查看已经到点、查看全部、按序号朗读、读下一条、读上一条、选择要取消的提醒、明确确认取消、放弃取消、重试上次创建或明确放弃原预约的本机重试。只在用户明确说确认取消时传 confirmCancel。"},
-    "content": {"type":"string","description":"创建的提醒原文，或取消时用户说的事项关键词。只传入用户提供的文字。"},
-    "delaySeconds": {"type":"integer","description":"用户说的相对时间，单位秒，如半小时为1800，限创建使用。"},
-    "sendAt": {"type":"string","description":"含时区的 ISO 8601 绝对提醒时间，用于创建或精确匹配要取消的提醒。"},
-    "date": {"type":"string","description":"查询或取消的本地日期，YYYY-MM-DD、today 或 tomorrow；未限制日期时省略。"},
-    "index": {"type":"integer","minimum":1,"description":"用户在上一份列表中点名的序号，如第二条传2。"}
-  }}}
+  "target": "_blank"
 }
 </script>
 

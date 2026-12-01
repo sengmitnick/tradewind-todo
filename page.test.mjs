@@ -743,7 +743,10 @@ test('one registered full-screen layout displays the upcoming reminder as the in
   assert.deepEqual(appJson.pages, [appJson.entryPagePath])
   const source = readFileSync(new URL(pageUrl), 'utf8')
   const pageDefinition = source.match(/<script def>([\s\S]*?)<\/script>/)[1]
-  assert.equal(JSON.parse(pageDefinition).target, '_blank')
+  const definition = JSON.parse(pageDefinition)
+  assert.equal(definition.target, '_blank')
+  assert.equal(definition.schema, undefined, 'the full-screen entry must not advertise a conversation tool')
+  assert.equal(definition.description, undefined)
   const template = source.match(/<page>([\s\S]*?)<\/page>/)[1]
   const ancestors = []
   let roots = 0, titles = 0
