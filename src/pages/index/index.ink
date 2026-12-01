@@ -1,11 +1,14 @@
 <script def>
 {
-  "navigationBarTitleText": "信风待办",
-  "description": "在眼镜上确认待办和提醒时间。单击后才向当前 Rokid 账号发送定时提醒。",
+  "navigationBarTitleText": "信风提醒",
+  "description": "用语音创建、查询或取消当前眼镜用户的提醒。打开页面后由应用读取和播报工作流的真实结果。",
   "schema": {"data": {"type": "object", "properties": {
-    "content": {"type": "string", "description": "待办事项或提醒文字，最多 256 字。"},
-    "delaySeconds": {"type": "integer", "description": "相对于用户确认时刻的秒数，如 30。不与 sendAt 同时使用。"},
-    "sendAt": {"type": "string", "description": "带时区的 ISO 8601 时间，如 2026-12-06T14:30:00+08:00。"}
+    "action": {"type":"string","enum":["create","upcoming","history","overdue","all","read","next","previous","cancel","confirmCancel","dismiss","retry","abandonRetry"],"description":"创建提醒、查询待提醒、查看提醒记录、查看已经到点、查看全部、按序号朗读、读下一条、读上一条、选择要取消的提醒、明确确认取消、放弃取消、重试上次创建或明确放弃原预约的本机重试。只在用户明确说确认取消时传 confirmCancel。"},
+    "content": {"type":"string","description":"创建的提醒原文，或取消时用户说的事项关键词。只传入用户提供的文字。"},
+    "delaySeconds": {"type":"integer","description":"用户说的相对时间，单位秒，如半小时为1800，限创建使用。"},
+    "sendAt": {"type":"string","description":"含时区的 ISO 8601 绝对提醒时间，用于创建或精确匹配要取消的提醒。"},
+    "date": {"type":"string","description":"查询或取消的本地日期，YYYY-MM-DD、today 或 tomorrow；未限制日期时省略。"},
+    "index": {"type":"integer","minimum":1,"description":"用户在上一份列表中点名的序号，如第二条传2。"}
   }}}
 }
 </script>
@@ -13,218 +16,487 @@
 <script setup>
 import wx from 'wx'
 import { createOpenAPI } from 'open'
-import { debugProfile, workflowAgentId } from '../../lib/config.js'
-import { invokeTool } from '../../lib/workflow.js'
+import { debugProfile, workflowAgentId, workflowReady } from '../../lib/config.js'
+import { createWorkflowInvoker } from '../../lib/workflow.js'
 import { storageKey, absoluteTime, hasPendingTicket, submitTask } from '../../lib/todo.js'
+import { recognizeSpeech, parseSpeech } from '../../lib/voice.js'
+import { listReminders, viewReminders, findReminders, cancelReminder, statusText } from '../../lib/reminders.js'
 
-const choices = [
-  { content: '把分享资料发给大家', delay: 30 },
-  { content: '起来走走，喝杯水', delay: 60 },
-  { content: '回顾刚才记下的想法', delay: 300 },
-]
-const confirmLabel = debugProfile ? '打印账号信息' : '同意并预约'
-const chooseHelp = debugProfile ? '单击后在 Studio 下方的日志查看 getProfile()。' : '滑动切换事项，单击同意使用当前 Rokid 账号接收提醒。'
-const messages = {
-  workflow_mismatch: '请检查灵珠工作流是否已接入新版领取请求 ID 和预约工具。',
-  idempotency_conflict: '同一待办已绑定其他内容，请检查工作流输入。',
-  workflow_timeout: '等待灵珠超时，单击重试同一条待办。',
-  workflow_disconnected: '灵珠连接中断，单击重试同一条待办。',
-  workflow_empty_reply: '未收到插件结果，请检查工作流结束节点。',
-  monthly_quota_exceeded: '开发者本月的通知额度已用完。',
+const names = { pending: '待提醒', history: '提醒记录', overdue: '已到点', all: '全部提醒', matches: '选择提醒' }
+const errors = {
+  workflow_mismatch: '工作流回包不完整，请检查对应分支。',
+  workflow_timeout: '暂未收到工作流回复，请重试。',
+  incompatible_workflow: '工作流版本不匹配，请重新绑定新版工作流。',
+  workflow_empty_reply: '工作流没有返回结果，请重试。',
+  workflow_disconnected: '灵珠连接中断，请重试。',
+  monthly_quota_exceeded: '本月提醒额度已用完。',
+  invalid_content: '提醒内容无效，请重新说出提醒事项。',
+  invalid_send_at: '提醒时间无效，请重新说出时间。',
+  invalid_account_id: '当前账号信息无效，请检查 Rokid 登录状态。',
+  idempotency_conflict: '此次请求和原预约不一致，请先查看记录。',
 }
+const contextTTL = 5 * 60 * 1000
 const pad = n => String(n).padStart(2, '0')
-function clock(iso) {
+const clock = iso => {
   const d = new Date(iso)
   return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds())
 }
-function relative(seconds) {
-  return seconds % 60 === 0 ? (seconds / 60) + ' 分钟后' : seconds + ' 秒后'
+function localDay(value) {
+  if (!value) return ''
+  if (value !== 'today' && value !== 'tomorrow') {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw Error('请说出要查看的日期。')
+    return value
+  }
+  const d = new Date()
+  if (value === 'tomorrow') d.setDate(d.getDate() + 1)
+  return [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join('-')
+}
+function say(text) {
+  try {
+    if (typeof speechSynthesis !== 'undefined' && typeof SpeechSynthesisUtterance !== 'undefined') {
+      speechSynthesis.speak(new SpeechSynthesisUtterance(text), 'immediate')
+    } else wx.speech?.playTTS?.(text)
+  } catch {}
+}
+function recent(key) {
+  const ctx = wx.getStorageSync(key)
+  return ctx?.until > Date.now() ? ctx : {}
+}
+function remember(key, data) {
+  wx.setStorageSync(key, { ...data, until: Date.now() + contextTTL })
 }
 
 export default {
-  data: {
-    stage: 'choose', status: '待预约', title: choices[0].content, when: '30 秒后',
-    primaryText: confirmLabel, help: chooseHelp, busy: false,
-  },
+  data: { section: '信风提醒', counter: '', title: '正在读取提醒…', detail: '', hint: '', primaryText: '', otherText: '', busy: false },
   onLoad(query = {}) {
-    this._choices = choices.slice()
-    this._index = 0
+    this._command = query
+    this._epoch = 0
+    this.setData({ voiceEnabled: !debugProfile && Boolean(workflowAgentId) && workflowReady })
+    this._view = 'pending'
+    this._day = ''
+  },
+  onShow() {
     this._active = true
-    this._generation = 0
-    if (!query.content && query.sendAt == null && query.delaySeconds == null) return
-    try {
-      const content = String(query.content || '').trim()
-      if (!content || [...content].length > 256) throw Error('待办内容需为 1 到 256 字')
-      if (query.sendAt && query.delaySeconds != null) throw Error('请选择一种提醒时间')
-      const iso = absoluteTime(query)
-      const delay = Number(query.delaySeconds ?? 30)
-      if (!Number.isSafeInteger(delay) || delay < 1 || !Number.isFinite(new Date(Date.now() + delay * 1000).getTime())) throw Error('请填写有效的延迟秒数')
-      this._choices.unshift({ content, delay, iso })
-      this.choose(0)
-    } catch (error) {
-      this.setData({ stage: 'bad', status: '请检查待办', title: '待办信息不完整', when: '',
-        primaryText: '使用示例事项', help: error.message })
-    }
+    const query = this._command || { action: 'resume' }
+    this._command = null
+    this.run(query)
   },
-  onShow() { this._active = true; this.setData({ busy: Boolean(this._busy) }) },
-  onHide() {
+  onHide() { this.suspend() },
+  onUnload() { this.suspend() },
+  suspend() {
     this._active = false
-    this._generation++
-    this._loaded = null
-    this._replace = null
-    if (this.data.stage !== 'bad') this.choose(this._index)
+    this._epoch++
+    this._running = false
+    this.stopVoice()
+    this._rows = []
+    this.setData({ section: '信风提醒', counter: '', title: '正在读取提醒…', detail: '', hint: '', primaryText: '', otherText: '', busy: false })
   },
-  onUnload() { this._active = false },
-  choose(index) {
-    this._index = (index + this._choices.length) % this._choices.length
-    const draft = this._choices[this._index]
-    this.setData({ stage: 'choose', title: draft.content, when: draft.iso ? clock(draft.iso) : relative(draft.delay),
-      status: '待预约', primaryText: confirmLabel, help: chooseHelp })
+  card(stage, title, detail = '', primaryText = '', otherText = '', hint = '', section = '信风提醒', counter = '') {
+    this._stage = stage
+    this.setData({ section, counter, title, detail, primaryText, otherText, hint })
   },
-  showTask(key, task) {
-    this._loaded = { key, operationId: task.operationId }
-    if (hasPendingTicket(task)) {
-      this.setData({ stage: 'legacy', status: '旧版预约待核对', title: task.content, when: clock(task.sendAt),
-        primaryText: '另建待办', help: '这条旧版预约可能已经提交，请先核对提醒记录。' })
-      return
-    }
-    this.setData({ stage: task.completed ? 'done' : task.reminderId ? 'confirmed' : 'pending',
-      title: task.content, when: clock(task.sendAt),
-      status: task.completed ? '已完成' : task.reminderId ? '提醒已预约' : '待确认',
-      primaryText: task.completed ? '新建待办' : task.reminderId ? '标记完成' : '重试原预约',
-      help: task.completed ? '该事项已在本机勾选。' : task.reminderId ? '可以退出应用，信风会按时推送。' : '上次预约尚待确认，重试会沿用原事项和时间。' })
-  },
-  nextDraft() {
-    if (this._busy) return
-    if (this.data.stage !== 'choose') this._replace = this._loaded
-    this._loaded = null
-    this.choose(this.data.stage === 'bad' ? 0 : this._index + 1)
-  },
-  onKeyUp(event) {
-    if (event.code === 'Enter') { event.preventDefault(); this.primary(); return }
-    if (this._busy || this.data.stage !== 'choose') return
-    const step = ['ArrowDown','ArrowRight'].includes(event.code) ? 1 : ['ArrowUp','ArrowLeft'].includes(event.code) ? -1 : 0
-    if (step) { event.preventDefault(); this.choose(this._index + step) }
-  },
-  async primary() {
-    if (this._busy) return
-    if (['bad', 'done', 'legacy'].includes(this.data.stage)) { this.nextDraft(); return }
-    this._busy = true
-    const generation = this._generation
-    const visible = () => this._active && this._generation === generation
-    this.setData({ busy: true, help: '正在读取当前 Rokid 账号…' })
+  async run(query = {}, selected = null) {
+    if (this._running || !this._active) return
+    if (this.data.voiceState) this.stopVoice()
+    const epoch = ++this._epoch
+    const current = () => this._active && this._epoch === epoch
+    const action = query.action || (query.content || query.sendAt || query.delaySeconds != null ? 'create' : 'upcoming')
+    this._running = true
+    this.setData({ busy: true })
+    this._lastAction = query
+    this._lastSelection = selected
     try {
+      if (debugProfile && action !== 'profile') {
+        this.card('debug', '账号调试模式', '单击后将当前 Rokid 账号信息写入 Studio 日志。', '打印账号')
+        return
+      }
+      if (!workflowAgentId && !debugProfile) {
+        this.card('error', '尚未配置工作流', '请在 lib/service-config.local.js 填写灵珠智能体 ID。')
+        return
+      }
+      if (!workflowReady && !debugProfile) {
+        this.card('setup', '请先绑定新版工作流', '绑定支持查询和取消的新版工作流后，在本地配置启用 reminderWorkflowReady。')
+        return
+      }
       const api = await createOpenAPI()
       const profile = await api.account.getProfile()
       const account = profile?.data || profile
-      if (!visible()) return
+      if (!current()) return
       if (debugProfile) {
-        console.info('[信风待办] getProfile ' + JSON.stringify({
-          accountId: account?.accountId ?? null, userName: account?.userName ?? null,
-          code: account?.code ?? null, notification: account?.notification ?? null,
-        }))
-        this.setData({ help: account?.notification || '账号信息已打印到 Studio 日志。' })
+        console.info('[信风提醒] getProfile ' + JSON.stringify({ accountId: account?.accountId ?? null, userName: account?.userName ?? null,
+          code: account?.code ?? null, notification: account?.notification ?? null }))
+        this.card('debug', '账号信息已打印', account?.notification || '可在 Studio 调试日志查看。', '再次打印')
         return
       }
-      if (!workflowAgentId) {
-        this.setData({ help: '请在 lib/service-config.local.js 填写后端灵珠智能体 ID。' })
+      if (typeof account?.accountId !== 'string' || !account.accountId.trim()) {
+        this.card('error', '无法读取当前账号', account?.notification || '请在 Rokid AI App 中完成三方服务授权。', '重试')
         return
       }
-      if (!account?.accountId) {
-        this.setData({ help: account?.notification || 'getProfile() 没有返回当前用户的 accountId。' })
-        return
+      const accountId = account.accountId
+      const key = storageKey(workflowAgentId, accountId)
+      const stateKey = key + '/interaction'
+      const actorKey = 'tradewind.reminders.actor/' + workflowAgentId
+      if (wx.getStorageSync(actorKey) !== accountId) {
+        wx.removeStorageSync(stateKey)
+        wx.setStorageSync(actorKey, accountId)
       }
-      const key = storageKey(workflowAgentId, account.accountId)
-      const save = value => wx.setStorageSync(key, value)
-      let task = wx.getStorageSync(key)
-      if (this._loaded && (this._loaded.key !== key || this._loaded.operationId !== task?.operationId)) {
-        this._loaded = null
-        this._replace = null
-        if (task) this.showTask(key, task)
-        else {
-          this.choose(this._index)
-          this.setData({ help: '待办或账号已切换，请核对后重新确认。' })
-        }
-        return
+      const invoke = createWorkflowInvoker(api, workflowAgentId, current)
+      const ctx = { key, stateKey, accountId, invoke, current }
+      if (action === 'resume') {
+        const context = recent(stateKey)
+        if (context.cancelId) return await this.cancelIntent('resumeCancel', {}, ctx)
+        if (context.draft) return await this.createReminder('create', {}, ctx)
+        if (context.candidates) return await this.cancelIntent('resumeSelection', {}, ctx)
+        return await this.loadList(ctx, this._view, this._day)
       }
-      const loaded = this._loaded?.key === key && this._loaded.operationId === task?.operationId
-      const replace = this._replace?.key === key && this._replace.operationId === task?.operationId
-      if (task && !loaded && !replace) { this.showTask(key, task); return }
-      if (task?.reminderId && loaded) {
-        if (this.data.stage === 'confirmed') {
-          task = { ...task, completed: true }
-          save(task)
-        }
-        this.showTask(key, task)
-        return
+      if (['read', 'next', 'previous'].includes(action)) return await this.readRow(ctx, action, query.index)
+      if (action === 'abandonRetry') {
+        const pending = wx.getStorageSync(key)
+        const notice = pending && !pending.reminderId ? '已放弃本机重试，已发出的预约仍可在记录中查看。' : '没有待重试的预约。'
+        if (pending && !pending.reminderId) wx.removeStorageSync(key)
+        return await this.loadList(ctx, 'pending', '', notice)
       }
-      if (!task || replace) {
-        const draft = this._choices[this._index]
-        const sendAt = draft.iso || new Date(Date.now() + draft.delay * 1000).toISOString()
-        if (Date.parse(sendAt) <= Date.now()) {
-          this.setData({ help: '这个时间已经过去，请切换事项或指定将来的时间。' })
-          return
-        }
-        task = { operationId: crypto.randomUUID(), content: draft.content, sendAt }
-        save(task)
+      if (action === 'create' || action === 'retry') return await this.createReminder(action, query, ctx)
+      if (action === 'cancel' || action === 'confirmCancel') return await this.cancelIntent(action, query, ctx, selected)
+      if (action === 'dismiss') {
+        const notice = recent(stateKey).cancelId ? '已保留原提醒。' : '已返回待提醒。'
+        remember(stateKey, {})
+        return await this.loadList(ctx, 'pending', '', notice)
       }
-      this._replace = null
-      this.showTask(key, task)
-      const confirmed = await submitTask({ task, accountId: account.accountId, save, invoke: (op, payload) => {
-        if (visible()) this.setData({ help: op === 'prepare' ? '正在领取请求 ID…' : '正在预约通知…' })
-        return invokeTool(api, workflowAgentId, op, payload)
-      } })
-      if (visible()) this.showTask(key, confirmed)
+      const view = { upcoming: 'pending', history: 'history', overdue: 'overdue', all: 'all' }[action]
+      if (!view) throw Error('请说出要创建、查看或取消的提醒。')
+      return await this.loadList(ctx, view, localDay(query.date))
     } catch (error) {
-      if (visible() && debugProfile) {
-        console.warn('[信风待办] getProfile 调用失败')
-        this.setData({ help: 'getProfile() 调用失败，单击可重试。' })
-      } else if (visible()) {
-        this.setData({ help: messages[error?.message] || '操作未确认，请检查灵珠配置和网络后单击重试。' })
-      }
+      if (!current()) return
+      const code = error?.message || ''
+      const hint = errors[code] || (/[\u3400-\u9fff]/.test(code) ? code : '未能取得工作流结果，请检查网络或工作流配置。')
+      const retryCreate = this._stage === 'submitting'
+      this.card(retryCreate ? 'retry' : 'error', hint, '', '重试', '查看提醒')
+      say(hint)
     } finally {
-      this._busy = false
-      if (this._active) this.setData({ busy: false })
+      if (current()) {
+        this._running = false
+        this.setData({ busy: false })
+      }
     }
+  },
+  async createReminder(action, query, ctx) {
+    let task = wx.getStorageSync(ctx.key)
+    if (task?.reminderId) task = null
+    if (hasPendingTicket(task)) {
+      this.card('legacy', '旧版预约待核对', task.content, '查看记录', '放弃原重试', '核对后可说「放弃上次重试」。')
+      say('旧版预约可能已经发出。请先查看提醒记录，核对后可说放弃上次重试。')
+      return
+    }
+    if (action === 'create' && task) {
+      this.card('retry', '上次预约待确认', task.content, '重试原预约', '查看提醒', '也可核对后说「放弃上次重试」。')
+      say('上次预约结果待确认，请说重试，或查看提醒后说放弃上次重试。')
+      return
+    }
+    if (action === 'retry' && !task) return await this.loadList(ctx, 'pending', '', '没有待重试的预约。')
+    if (!task) {
+      const old = recent(ctx.stateKey).draft || {}
+      const inputContent = typeof query.content === 'string' ? query.content.trim() : ''
+      const content = inputContent || old.content || ''
+      if ([...content].length > 256) throw Error('提醒内容最多 256 个字，请说得短一些。')
+      let sendAt = ''
+      if (query.delaySeconds != null && query.delaySeconds !== '') {
+        const delay = Number(query.delaySeconds)
+        if (query.sendAt || !Number.isSafeInteger(delay) || delay <= 0 || !Number.isFinite(new Date(Date.now() + delay * 1000).getTime())) {
+          throw Error('请说出一个有效的未来提醒时间。')
+        }
+        sendAt = new Date(Date.now() + delay * 1000).toISOString()
+      } else {
+        sendAt = absoluteTime(query) || ((!inputContent || old.content === content || !old.content) ? old.sendAt : '') || ''
+      }
+      if (sendAt && Date.parse(sendAt) <= Date.now()) sendAt = ''
+      if (!content || !sendAt) {
+        remember(ctx.stateKey, { draft: { content, sendAt } })
+        const question = !content ? '需要提醒你什么？' : '什么时候提醒你？'
+        this.card('draft', question, content || (sendAt ? clock(sendAt) : ''), '说话', '查看提醒', '请用语音补充。', '创建提醒')
+        say(question)
+        return
+      }
+      remember(ctx.stateKey, {})
+      task = { operationId: crypto.randomUUID(), content, sendAt }
+      wx.setStorageSync(ctx.key, task)
+    }
+    this.card('submitting', '正在预约', task.content)
+    let confirmed
+    const sameTask = () => wx.getStorageSync(ctx.key)?.operationId === task.operationId
+    try {
+      confirmed = await submitTask({ task, accountId: ctx.accountId, invoke: ctx.invoke,
+        save: value => { if (sameTask()) wx.setStorageSync(ctx.key, value) } })
+    } catch (error) {
+      if (['monthly_quota_exceeded', 'invalid_content', 'invalid_account_id', 'invalid_send_at', 'invalid_request_id'].includes(error?.message)) {
+        if (sameTask()) wx.removeStorageSync(ctx.key)
+        if (!ctx.current()) return
+        const message = errors[error.message] || '工作流拒绝了本次预约。'
+        this.card('rejected', message, task.content, '查看提醒', '', '可以重新说出提醒。')
+        say(message)
+        return
+      }
+      throw error
+    }
+    if (!ctx.current()) return
+    const message = '已设好，' + clock(confirmed.sendAt) + '提醒你' + confirmed.content + '。'
+    say(message)
+    await this.refreshAfterChange(ctx, 'pending', '已预约 · ' + confirmed.content, confirmed.content, confirmed.reminderId)
+  },
+  async refreshAfterChange(ctx, view, title, content, focusId) {
+    try { await this.loadList(ctx, view, '', title, true, focusId) }
+    catch {
+      if (ctx.current()) this.card('refresh', title, content, '刷新列表', '提醒记录', '操作已确认，列表暂未刷新。')
+    }
+  },
+  async loadList(ctx, view, day = '', notice = '', quiet = false, focusId) {
+    this._view = view
+    this._day = day
+    const rows = await listReminders({ accountId: ctx.accountId, invoke: ctx.invoke })
+    if (!ctx.current()) return
+    const items = viewReminders(rows, view, { day })
+    this.present(ctx, items, view, notice || (day && day + ' 的提醒'), focusId)
+    if (quiet) return
+    const lead = notice || (day ? day + '的' : '') + names[view]
+    const first = items[0]
+    say(first ? lead + '，共' + items.length + '条。' + clock(first.sendAt) + '，' + first.content +
+      (view === 'pending' ? '' : '，' + statusText(first)) + (items.length > 1 ? '。可以说下一条。' : '') : lead + '，没有记录。')
+  },
+  async readRow(ctx, action, index) {
+    const previous = recent(ctx.stateKey)
+    if (!previous.ids?.length) return await this.loadList(ctx, 'pending')
+    const offset = action === 'next' ? 1 : -1
+    const pos = action === 'read' ? Number(index) - 1 : (previous.position || 0) + offset
+    const rows = await listReminders({ accountId: ctx.accountId, invoke: ctx.invoke })
+    if (!ctx.current()) return
+    const byId = new Map(rows.map(row => [row.id, row]))
+    const snapshot = previous.ids.map(id => byId.get(id))
+    if (snapshot.some(row => !row)) return await this.loadList(ctx, 'pending', '', '原列表已改变，已重新读取。')
+    const valid = Number.isSafeInteger(pos) && pos >= 0 && pos < snapshot.length
+    const selected = snapshot[valid ? pos : previous.position || 0]
+    const notice = valid ? '' : '此序号超出当前列表。'
+    this._view = previous.view === 'matches' ? 'pending' : previous.view || 'pending'
+    this._day = previous.day || ''
+    this.present(ctx, snapshot, previous.view || 'pending', notice, selected.id)
+    say(notice || '第' + (pos + 1) + '条，' + clock(selected.sendAt) + '，' + selected.content + '，' + statusText(selected))
+  },
+  present(ctx, items, view, notice = '', focusId) {
+    this._rows = items
+    this._rowAccount = ctx.accountId
+    this._stateKey = ctx.stateKey
+    this._position = Math.max(0, items.findIndex(row => row.id === focusId))
+    this._group = view
+    this._notice = notice
+    // Remember the exact numbered rows spoken to this account. Never resolve an ordinal against a reordered list.
+    remember(ctx.stateKey, { ids: items.map(r => r.id), candidates: view === 'matches', view, day: this._day, position: this._position })
+    this.showRow()
+  },
+  showRow() {
+    const row = this._rows[this._position]
+    const group = this._group
+    const section = names[group]
+    const other = group === 'pending' ? '提醒记录' : '待提醒'
+    if (!row) {
+      const title = group === 'pending' ? '当前没有待提醒事项' : '没有符合条件的提醒'
+      this.card('list', title, this._notice || '', '说话', other,
+        '可以说「十分钟后提醒我喝水」', section)
+      return
+    }
+    const counter = (this._position + 1) + ' / ' + this._rows.length
+    this.card('list', row.content, clock(row.sendAt) + ' · ' + statusText(row), row.canCancel ? '取消这条' : '刷新', other,
+      this._notice || (this._rows.length > 1 ? '滑动翻看，或说「取消第二条」。' : ''), section, counter)
+  },
+  async cancelIntent(action, query, ctx, selected) {
+    const snapshot = recent(ctx.stateKey)
+    const rows = await listReminders({ accountId: ctx.accountId, invoke: ctx.invoke })
+    if (!ctx.current()) return
+    if (selected && (selected.accountId !== ctx.accountId ||
+        (action === 'confirmCancel' && selected.id !== snapshot.cancelId))) {
+      this.present(ctx, viewReminders(rows, 'pending'), 'pending', '列表已改变，请重新选择提醒。')
+      say('列表已改变，请重新选择提醒。')
+      return
+    }
+    if (action === 'resumeSelection') {
+      const byId = new Map(rows.map(row => [row.id, row]))
+      const candidates = (snapshot.ids || []).map(id => byId.get(id)).filter(row => row?.canCancel)
+      return this.present(ctx, candidates, 'matches', '请重新查看序号，再选择要取消的提醒。')
+    }
+    if (action === 'confirmCancel' || action === 'resumeCancel') {
+      const row = rows.find(r => r.id === snapshot.cancelId)
+      if (!row?.canCancel) {
+        const notice = row ? '这条提醒当前为' + statusText(row) + '。' : '没有待确认的取消操作。'
+        say(notice)
+        return this.present(ctx, viewReminders(rows, 'pending'), 'pending', notice)
+      }
+      if (action === 'resumeCancel') return this.askCancel(ctx, row)
+      try { await cancelReminder({ accountId: ctx.accountId, reminder: row, invoke: ctx.invoke }) }
+      catch (error) {
+        if (!ctx.current()) return
+        if (error?.message !== 'cannot_cancel' && error?.message !== 'reminder_not_found') throw error
+        remember(ctx.stateKey, {})
+        say('提醒状态已改变，请查看最新记录。')
+        return await this.refreshAfterChange(ctx, 'history', '提醒状态已改变', row.content)
+      }
+      if (!ctx.current()) return
+      remember(ctx.stateKey, {})
+      say('已取消，' + row.content + '。')
+      return await this.refreshAfterChange(ctx, 'pending', '已取消 · ' + row.content, row.content)
+    }
+    let matches
+    if (query.index != null) {
+      const index = Number(query.index)
+      const id = selected?.id || (Number.isSafeInteger(index) && index > 0 && snapshot.ids?.[index - 1])
+      const row = id && rows.find(r => r.id === id)
+      if (!row) {
+        this.present(ctx, viewReminders(rows, 'pending'), 'pending', '请重新选择要取消的提醒。')
+        say('这个序号已失效，请从最新的列表中重新选择。')
+        return
+      }
+      const day = localDay(query.date)
+      matches = findReminders(viewReminders([row], 'all', { day }), {
+        content: typeof query.content === 'string' ? query.content.trim() : '', sendAt: absoluteTime(query),
+      })
+    } else {
+      matches = findReminders(viewReminders(rows, 'pending', { day: localDay(query.date) }), {
+        content: typeof query.content === 'string' ? query.content.trim() : '', sendAt: absoluteTime(query),
+      }).filter(r => r.canCancel)
+    }
+    if (matches.length !== 1 || !matches[0].canCancel) {
+      if (matches.length > 1) {
+        this.present(ctx, matches, 'matches', '说「第一条」或滑动后单击。')
+        say('找到' + matches.length + '条，请选择。' + matches.slice(0,2).map((r,i) => '第' + (i+1) + '条，' + clock(r.sendAt) + '，' + r.content).join('。'))
+      } else {
+        const notice = '没有匹配的可取消提醒。'
+        this.present(ctx, viewReminders(rows, 'pending'), 'pending', notice)
+        say(notice)
+      }
+      return
+    }
+    this.askCancel(ctx, matches[0])
+  },
+  askCancel(ctx, row) {
+    this._shownCancel = { id: row.id, accountId: ctx.accountId }
+    remember(ctx.stateKey, { cancelId: row.id })
+    this.card('confirm', row.content, clock(row.sendAt), '确认取消', '保留提醒', '请说「确认取消」或「保留」。', '取消这条提醒？')
+    say('确认取消' + clock(row.sendAt) + '的' + row.content + '吗？')
+  },
+  primary() {
+    if (this._running) return
+    if (this._stage === 'legacy') return this.run({ action: 'all' })
+    if (this._stage === 'rejected') return this.run({ action: 'upcoming' })
+    if (this._stage === 'confirm') return this.run({ action: 'confirmCancel' }, this._shownCancel)
+    if (this._stage === 'retry') return this.run({ action: 'retry' })
+    if (this._stage === 'debug') return this.run({ action: 'profile' })
+    if (this._stage === 'error') return this.run(this._lastAction, this._lastSelection)
+    if (this._stage === 'draft' || (this._stage === 'list' && !this._rows.length)) return this.listen()
+    const row = this._rows?.[this._position]
+    if (this._stage === 'list' && row?.canCancel) return this.run({ action: 'cancel', index: this._position + 1 }, { id: row.id, accountId: this._rowAccount })
+    return this.run({ action: this._view === 'pending' ? 'upcoming' : this._view, date: this._day })
+  },
+  secondary() {
+    if (this._stage === 'legacy') return this.run({ action: 'abandonRetry' })
+    if (this._stage === 'confirm') return this.run({ action: 'dismiss' })
+    return this.run({ action: this.data.otherText === '提醒记录' ? 'history' : 'upcoming' })
+  },
+  move(step) {
+    if (this._running || this._stage !== 'list' || !this._rows.length) return
+    this._position = (this._position + step + this._rows.length) % this._rows.length
+    const prior = recent(this._stateKey)
+    if (prior.ids?.[this._position] === this._rows[this._position].id) remember(this._stateKey, { ...prior, position: this._position })
+    this.showRow()
+  },
+  stopVoice() {
+    if (this._stopMic) this._stopMic()
+    this._stopMic = null
+    if (this._model) {
+      try { this._model.destroy() } catch {}
+      this._model = null
+    }
+    this._voiceTurn = (this._voiceTurn || 0) + 1
+    this.setData({ voiceState: '' })
+  },
+  listen() {
+    if (this._running || !this._active || !this.data.voiceEnabled || this.data.voiceState) return
+    this.stopVoice()
+    const turn = this._voiceTurn
+    const current = () => this._active && this._voiceTurn === turn
+    const fail = message => {
+      if (!current()) return
+      this.stopVoice()
+      this.setData({ hint: message })
+      say(message)
+    }
+    this.setData({ voiceState: '请说…' })
+    try {
+      this._stopMic = recognizeSpeech(async text => {
+        this._stopMic = null
+        this.setData({ voiceState: '识别中…' })
+        try {
+          const screen = this._stage === 'list' ? this._group : this._stage
+          const command = await parseSpeech(text, screen, { current, onSession: session => {
+            if (current()) this._model = session
+          } })
+          if (!current() || !command) return
+          this.stopVoice()
+          await this.run(command)
+        } catch (error) {
+          const message = error?.message || ''
+          fail(/[\u3400-\u9fff]/.test(message) ? message : '语音理解失败，请再说一次。')
+        }
+      }, fail)
+    } catch (error) { fail(error.message) }
+  },
+  onVoiceWakeup() { this.listen() },
+  onKeyUp(event) {
+    if (event.code === 'Enter') {
+      event.preventDefault()
+      if (this.data.primaryText) this.primary()
+      return
+    }
+    if (this._stage !== 'list') return
+    const step = ['ArrowDown','ArrowRight'].includes(event.code) ? 1 : ['ArrowUp','ArrowLeft'].includes(event.code) ? -1 : 0
+    if (step) { event.preventDefault(); this.move(step) }
   },
 }
 </script>
 
 <page>
   <view class="screen">
-    <view class="head"><text class="brand">信风待办</text><text class="state">{{status}}</text></view>
-    <view class="card"><text class="time">{{when}}</text><text class="subject">{{title}}</text></view>
-    <view class="actions">
-      <view class="primary" bindtap="primary"><text>{{busy ? '处理中' : primaryText}}</text></view>
-      <view wx:if="{{stage === 'choose' || stage === 'confirmed'}}" class="secondary" bindtap="nextDraft"><text>{{stage === 'choose' ? '换一项' : '新建待办'}}</text></view>
+    <view class="head"><text class="brand">{{section === '信风提醒' ? section : '信风提醒 · ' + section}}</text><text wx:if="{{voiceEnabled}}" class="voice" bindtap="listen">{{voiceState || '说话'}}</text><text class="count">{{busy ? '读取中…' : counter}}</text></view>
+    <view class="card"><text class="subject">{{title}}</text><text class="detail">{{detail}}</text></view>
+    <view class="controls">
+      <text wx:if="{{primaryText}}" class="{{primaryText ? 'primary' : 'hidden'}}" bindtap="primary">{{primaryText}}</text>
+      <text wx:if="{{otherText}}" class="other" bindtap="secondary">{{otherText}}</text>
+      <text class="hint">{{hint}}</text>
     </view>
-    <text class="help">{{help}}</text>
   </view>
 </page>
 
 <style>
-page { width: 100%; height: 100%; background-color: #000000; color: #80ffaa; }
-.screen { width: 100%; height: 100%; box-sizing: border-box; padding: 20px 25px; display: flex; flex-direction: column; justify-content: center; }
-.head, .actions { display: flex; flex-direction: row; align-items: center; }
-.head { justify-content: space-between; padding-bottom: 10px; border-bottom: 1px solid #398d56; }
-.brand { font-size: 20px; font-weight: 700; }
-.state { font-size: 16px; }
-.card { margin: 12px 0; display: flex; flex-direction: column; }
-.time { font-size: 17px; color: #6bdd91; }
-.subject { font-size: 27px; font-weight: 700; line-height: 34px; margin-top: 4px; max-height: 102px; overflow: hidden; }
-.primary { border: 2px solid #84ffac; border-radius: 9px; padding: 6px 14px; font-size: 18px; }
-.secondary { margin-left: 16px; font-size: 16px; }
-.help { margin-top: 9px; font-size: 15px; color: #6bdd91; }
-@media (max-height: 200px) {
-  .screen { padding: 4px 16px; }
-  .head { padding-bottom: 2px; }
-  .brand { font-size: 15px; }
-  .state { font-size: 13px; }
-  .card { flex-direction: row; align-items: center; margin: 4px 0; }
-  .time { width: 105px; font-size: 15px; }
-  .subject { flex: 1; margin-top: 0; font-size: 20px; line-height: 23px; max-height: 46px; }
-  .primary { padding: 2px 10px; font-size: 15px; }
-  .secondary { font-size: 14px; }
-  .help { margin-top: 3px; font-size: 13px; }
+page { width:100%; height:100%; background-color:#000; color:#99ffac; }
+.screen { width:100%; height:100%; box-sizing:border-box; padding:18px 24px; display:flex; flex-direction:column; justify-content:center; }
+.head,.controls { display:flex; flex-direction:row; align-items:center; }
+.head { justify-content:space-between; padding-bottom:8px; border-bottom:1px solid #396741; }
+.voice { font-size:14px; margin:0 10px 0 auto; }
+.brand { font-size:18px; font-weight:700; }
+.count,.detail,.hint { color:#82c78c; }
+.count { font-size:14px; }
+.card { margin:12px 0; display:flex; flex-direction:column; }
+.subject { font-size:27px; font-weight:700; line-height:32px; max-height:96px; overflow:hidden; }
+.detail { font-size:16px; margin-top:6px; }
+.primary,.other { font-size:15px; padding:3px 8px; margin-right:8px; }
+.hidden { display:none; }
+.primary { border:1px solid #99ffac; border-radius:6px; }
+.hint { font-size:13px; flex:1; }
+@media (max-height:200px) {
+  .screen { padding:3px 14px; }
+  .head { padding-bottom:2px; }
+  .brand { font-size:15px; }
+  .card { margin:4px 0; }
+  .subject { font-size:20px; line-height:22px; max-height:44px; }
+  .detail { font-size:14px; margin-top:1px; }
+  .controls { min-height:22px; }
+  .primary,.other { font-size:13px; padding:1px 5px; }
+  .hint { font-size:12px; }
 }
 </style>

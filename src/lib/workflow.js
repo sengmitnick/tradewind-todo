@@ -1,5 +1,5 @@
 // The workflow's End node returns text with a marker and serialized tool output.
-function parseReply(candidate) {
+function parseReply(candidate, op, payload) {
   let value = candidate
   for (let depth = 0; depth < 5; depth++) {
     if (typeof value === 'string') {
@@ -7,14 +7,31 @@ function parseReply(candidate) {
       catch { return null }
     }
     if (!value || typeof value !== 'object') return null
-    if (value.error || value.requestId) return value
-    value = value.output ?? value.response_json ?? value.data
+    if (value.error) return value
+    switch (op) {
+      case 'probe':
+        if (value.protocol === 'tradewind-reminders-v1') return value
+        break
+      case 'prepare':
+        if (typeof value.requestId === 'string' && value.requestId && !value.ticket) return value
+        break
+      case 'schedule':
+        if (value.requestId === payload.requestId && typeof value.id === 'string' && value.id) return value
+        break
+      case 'list':
+        if (Array.isArray(value.items) && typeof value.nextCursor === 'string') return value
+        break
+      case 'cancel':
+        if (value.id === payload.id && value.status === 'cancelled') return value
+        break
+    }
+    value = value.output ?? value.reply ?? value.response_json ?? value.data
   }
   return null
 }
 
 export function invokeTool(api, botId, op, payload) {
-  const question = JSON.stringify({ op, ...payload })
+  const question = op === 'probe' ? '查询' : JSON.stringify({ op, ...payload })
   return new Promise((resolve, reject) => {
     const stream = api.agent.invokeAgentApi({ body: {
       agent_id: botId,
@@ -39,15 +56,14 @@ export function invokeTool(api, botId, op, payload) {
     }
     function tryFinish() {
       for (const candidate of [content, snapshot, output]) {
-        const reply = parseReply(candidate)
+        const reply = parseReply(candidate, op, payload)
         if (!reply) continue
         if (reply.error) {
           finish(null, typeof reply.error === 'string' ? reply.error : reply.error.code || 'workflow_error')
           return
         }
-        const valid = typeof reply.requestId === 'string' && reply.requestId &&
-          (op === 'prepare' || (typeof reply.id === 'string' && reply.id))
-        if (valid) { finish(reply); return }
+        finish(reply)
+        return
       }
     }
     stream.onmessage = event => {
@@ -69,4 +85,17 @@ export function invokeTool(api, botId, op, payload) {
     }
     stream.onerror = () => { if (!endTimer) finish(null, 'workflow_disconnected') }
   })
+}
+
+// Older demo workflows use an exact-text selector whose default branch schedules a notification.
+// Check their read branch before sending a structured command to the configured workflow.
+export function createWorkflowInvoker(api, botId, current) {
+  let ready
+  return async (op, payload) => {
+    if (!current()) throw Error('page_hidden')
+    if (!ready) ready = invokeTool(api, botId, 'probe', {})
+    await ready
+    if (!current()) throw Error('page_hidden')
+    return invokeTool(api, botId, op, payload)
+  }
 }

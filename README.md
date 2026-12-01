@@ -1,42 +1,51 @@
-# 信风待办
+# 信风提醒
 
-打开眼镜上的「信风待办」，单击预约「30 秒后把分享资料发给大家」，看到「提醒已预约」后退出应用。到点会收到来自该智能体的纯文本通知。滑动镜腿可以切换待办。语音打开页面时也可传自定义事项和时间。
+对眼镜说「两分钟后提醒我把资料发给大家」，应用会复述具体时间和内容。退出应用后，信风推送仍会按时向当前 Rokid 账号发送通知。再次打开，首页从服务端读取自己的提醒。首次使用时列表为空。
 
-## 分享前配置
+## 在眼镜上演示
 
-1. 在 AIUI Studio 导入 [tradewind-todo.aix](tradewind-todo.aix)，创建或使用自己的「信风待办」项目，记下该 AIUI 智能体的正式 ID。
-2. 在灵珠配置好[信风推送插件和工作流](https://github.com/sengmitnick/Tradewind/tree/main/plugins/lingzhu)。在领取请求 ID 和预约两个插件节点，将步骤 1 的 AIUI 智能体 ID 固定填入 `agentId`。仅在预约节点的服务端私密参数中配置所属开发者的 `developerSk`。发布绑定工作流的灵珠智能体并记下其 ID。
-3. 在 Studio 编辑导入包中的 `lib/service-config.local.js`，将 `workflowAgentId` 填为步骤 2 的外层灵珠智能体 Bot ID，保留字符串引号。灵珠工作流页面地址中的 `bot_id` 对应该值。在本地开发时，按下方命令初始化配置并打包。
-4. 在 Studio 打包并保存。信风待办使用当前账号 ID，保持「Rokid 账号信息」未勾选即可。Studio 仅在获取手机号时要求勾选。
-5. 打开展示页，选中「把分享资料发给大家」，单击「同意并预约」。预约结果来自灵珠返回的提醒记录。返回眼镜主页，等到约定时间检查通知。勾选完成只更新本机的待办状态，已经预约的通知仍会投递。
+| 可以这样说 | 眼镜上的结果 |
+| --- | --- |
+| 「提醒我发资料」→「两分钟后」 | 应用追问时间，信息齐全后预约并显示回执。相对时间按当次输入换算为具体时刻。 |
+| 「我今天还有哪些提醒？」 | 读取当前账号的待提醒事项，按预约时间排列。语音读出条数和第一条，可继续说「下一条」「读第三条」，或滑动镜腿逐条查看。 |
+| 「看看所有提醒」「哪些已经到点了？」 | 可分别查看全部记录、已经到点的记录。每条保留真实投递状态，包括到点仍在排队的提醒。 |
+| 「取消发资料的提醒」→「第二条」→「确认取消」 | 如有同名记录，先按时间区分。确认后仅取消选中的一条。也可在眼镜上选中并单击确认，或说「保留」。 |
+| 「看看提醒记录」 | 可回看到了预约时间的记录和已经结束的预约，包括提前取消的提醒。云端已受理、投递失败和已取消会分开显示。 |
 
-## 本地配置与打包
+从眼镜桌面打开应用后，可唤醒语音或点「说话」。桌面模式使用设备麦克风及系统语义识别，首次录音按眼镜提示授权。也可在乐奇对话中说「用信风提醒，十分钟后提醒我喝水」。
 
-在仓库根目录执行以下命令。初始化会从[空值模板](config/service-config.example.js)生成 `src/lib/service-config.local.js`，并保留已有的本地配置。
+分享时可现场设置两条提醒，一条约两分钟后、一条约十分钟后。查询两条记录，取消较晚的一条，退出应用等待第一条实际通知。重新打开后查询提醒记录，即可看见两条各自的结果。
+
+## 配置工作流与演示包
+
+1. 在 AIUI Studio 创建自己的「信风提醒」项目，记下这个 AIUI 智能体 ID。通知以它的名义发到眼镜。
+2. 在灵珠按[插件和工作流配置说明](https://github.com/sengmitnick/Tradewind/tree/main/plugins/lingzhu)绑定工作流。将 AIUI 智能体 ID 和所属开发者 SK 配置在私有工具节点，将收件账号绑定到当前会话的账号节点。完成发布，并记下承载工作流的**灵珠智能体 Bot ID**。
+3. 导入[公开分享包](tradewind-todo.aix)后，在 Studio 的 `lib/service-config.local.js` 填入灵珠 Bot ID 字符串。确认该智能体已绑定新版工作流后，将 `reminderWorkflowReady` 设为 `true`，然后打包保存。旧演示工作流可能将无法识别的输入走到预约分支，因此升级前保持开关关闭。
+4. 用自己的 Rokid 账号打开应用，先问「我有哪些提醒」，确认显示提醒或真实空列表，再开始现场预约。SK 只保存在灵珠的私有参数中，眼镜用户无需微信登录。
+
+本地开发使用 Node.js 24 和 AIUI 的 `aix` 命令。在仓库根目录执行：
 
 ```sh
 npm run config:init
-# 在 src/lib/service-config.local.js 中填写 workflowAgentId，再打包
+# 在 src/lib/service-config.local.js 配置自己的工作流
+npm test
 npm run pack
+npm run pack:public
 ```
 
-将 `output/tradewind-todo.aix` 导入 AIUI Studio，即可使用自己配置的后端。Git 会忽略本地配置和整个 `output/` 目录。发布到 GitHub 时运行 `npm run pack:public`，它使用 Git 跟踪的应用源码和空值模板生成仓库根目录的分享包。
+`output/tradewind-todo.aix` 使用本地私有配置，适合自己导入 Studio。仓库根目录的 `tradewind-todo.aix` 从 Git 跟踪的应用源文件和空配置模板构建，适合分享。Git 会忽略本地配置和 `output/`。仓库及包文件沿用原英文名。
 
-在仓库根目录运行 `npm test` 可验证预约重试和工作流回包处理。测试使用 Node.js 24，无需安装依赖。
+## 页面与工作流如何配合
 
-## 应用如何调用插件
+页面工具 `pages/index/index` 的 `action` 区分创建、查询和取消。语音使用 `content` 传事项，使用 `delaySeconds` 或带时区的 `sendAt` 传时间。「第二条」中的 `index` 从 1 开始，只对刚展示给当前用户的列表生效。确认取消前会重查同一条记录，已进入投递的提醒会显示最新状态。
 
-调试当前眼镜账号时，可以在待办的 `lib/service-config.local.js` 中设置 `export const debugProfile = true`。重新运行，在「模拟调试」点镜腿「单击」，下方「日志」会打印本次的 `accountId`、`userName`、`code` 和 `notification`。该模式只打印账号信息，调试结束后将开关改回默认的 `false` 即可预约。
+应用通过 `invokeAgentApi` 调用灵珠。先以纯文本「查询」校验工作流版本，收到 `tradewind-reminders-v1` 后才发送 JSON 命令。工作流把插件回复原样作为结束节点的文本返回，格式为一行 `TRADEWIND_RESULT`，换行后接 JSON。
 
-领取请求 ID 可以在用户确认前调用。信风待办示例在用户单击确认后，通过 `api.agent.invokeAgentApi` 依次调用两个节点。预约时，`getProfile()` 返回的 `accountId` 指定收件人，`code` 为空也能预约。本地待办按工作流智能体和当前 Rokid 账号分别保存。
-
-| 灵珠工作流输入字段 `op` | 页面传入 | 需要工作流返回 |
+| 命令 | 应用传入 | 插件返回 |
 | --- | --- | --- |
-| `prepare` | `operationId` | `requestId` |
+| `prepare` | 本次创建的 `operationId` | 插件签发的 `requestId` |
 | `schedule` | `requestId, accountId, content, sendAt` | `id, status, sendAt, requestId` |
+| `list` | `accountId, limit`，翻页时附 `cursor` | `items, nextCursor` |
+| `cancel` | `accountId`、选中记录的 `id` | `id, status, sendAt` |
 
-`body.question` 是上述字段组成的扁平 JSON 字符串。结束节点以一行 `TRADEWIND_RESULT`、一个实际换行和序列化后的插件结果返回文本。
-
-`operationId` 是这次新建待办的本地标识，首次联网前和绝对提醒时间一起保存。第一次响应丢失时可用原 `operationId` 重新领取同一个 `requestId`。待办先保存 `requestId`，再提交通知，重试时沿用原编号、文案和时间。升级前已提交但尚未收到回执的旧版预约会显示「旧版预约待核对」。
-
-直接打开 `pages/index/index` 时默认提供 30 秒、1 分钟、5 分钟三条示例。用页面工具传 `{"content":"提醒我喝水","delaySeconds":45}` 可预约自定义事项，也可将 `delaySeconds` 换成带时区的 `sendAt`。
+`operationId`、插件签发的 `requestId` 及原始绝对时间会按账号保存在本机，网络中断后可重试同一次预约。列表和投递状态来自信风服务；工作流连接失败时页面显示错误。只有服务端返回 `cancelled` 才显示取消成功。

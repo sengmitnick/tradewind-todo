@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { submitTask, storageKey } from './src/lib/todo.js'
 import { invokeTool } from './src/lib/workflow.js'
+import { listReminders, viewReminders, statusText, findReminders, cancelReminder } from './src/lib/reminders.js'
 
 test('prepare and schedule recover independently without an account proof or duplicate submission', async () => {
   const draft = { operationId: 'local-task', content: '喝杯水', sendAt: '2026-12-06T06:01:00.000Z' }
@@ -64,4 +65,120 @@ test('the demo reads fragmented workflow output, closes the stream and preserves
   stream.onmessage({ type: 'end' })
   await assert.rejects(second, /idempotency_conflict/)
   assert.ok(closed)
+})
+
+
+const noon = '2026-12-06T12:00:00+08:00'
+function record(id, time, status = 'queued', extra = {}) {
+  return { id, requestId: 'r-' + id, accountId: 'alice', content: id, sendAt: time, status, canCancel: status === 'queued', ...extra }
+}
+
+test('the workflow accepts plugin list/cancel responses without requestId, including the empty list', async () => {
+  let stream
+  const api = { agent: { invokeAgentApi() { return (stream = { close() {} }) } } }
+  for (const [op, input, reply] of [
+    ['list', { accountId: 'alice' }, { items: [], nextCursor: '' }],
+    ['cancel', { accountId: 'alice', id: 'a' }, { id: 'a', status: 'cancelled', sendAt: noon }],
+  ]) {
+    const pending = invokeTool(api, 'workflow', op, input)
+    stream.onmessage({ type: 'data', data: { step: 'content', message: { content: 'TRADEWIND_RESULT\n' + JSON.stringify(reply) } } })
+    stream.onmessage({ type: 'end' })
+    assert.deepEqual(await pending, reply)
+  }
+})
+
+test('list walks every page with the current recipient and rejects scope leakage or invalid pagination', async () => {
+  const other = record('c', noon)
+  const calls = []
+  const list = () => listReminders({ accountId: 'alice', async invoke(op, input) {
+    calls.push(input)
+    assert.equal(op, 'list')
+    return input.cursor === undefined
+      ? { items: [record('a', noon)], nextCursor: 'opaque' }
+      : { items: [record('a', noon), other], nextCursor: '' }
+  } })
+  assert.deepEqual((await list()).map(r => r.id), ['a', 'c'])
+  assert.deepEqual(calls, [{ accountId: 'alice', limit: 50 }, { accountId: 'alice', limit: 50, cursor: 'opaque' }])
+  other.accountId = 'bob'
+  await assert.rejects(list(), /workflow_mismatch/)
+  await assert.rejects(listReminders({ accountId: ' ', invoke: assert.fail }), /invalid_account_id/)
+  await assert.rejects(listReminders({ accountId: 'alice', invoke: async () => ({ items: [], nextCursor: 'loop' }) }), /workflow_mismatch/)
+  await assert.rejects(listReminders({ accountId: 'alice', invoke: async () => ({ requestId: 'wrong' }) }), /workflow_mismatch/)
+})
+
+test('views use scheduled time and delivery state; voice ordinals keep their place even when an item cannot be cancelled', () => {
+  const data = [
+    record('a', '2026-12-06T06:00:00Z', 'queued', { content: '给妹妹买杯子' }),
+    record('b', '2026-12-06T01:00:00Z', 'sent', { content: '喝水' }),
+    record('c', '2026-12-06T03:00:09Z', 'queued', { content: '喝水', canCancel: false }),
+    record('d', '2026-12-06T07:00:00Z', 'cancelled'),
+    record('e', '2026-12-06T03:00:00Z', 'sending', { content: '喝水' }),
+  ]
+  const now = Date.parse(noon)
+  const view = name => viewReminders(data, name, { now }).map(r => r.id)
+  assert.deepEqual(view('pending'), ['e', 'c', 'a'])
+  assert.deepEqual(view('overdue'), ['c', 'e', 'b'])
+  assert.deepEqual(view('history'), ['d', 'c', 'e', 'b'])
+  assert.deepEqual(view('all'), ['b', 'e', 'c', 'a', 'd'])
+  assert.equal(statusText(data[2], now), '到点待投递')
+  const morning = viewReminders(data, 'pending', { now })
+  assert.deepEqual(findReminders(morning, { index: 2 }).map(r => r.id), ['c'])
+  assert.deepEqual(findReminders(morning, { index: 3, content: '喝水' }), [])
+  assert.deepEqual(findReminders(morning, { index: 0 }), [])
+  assert.deepEqual(findReminders(morning, { content: '喝水', sendAt: '2026-12-06T11:00:00+08:00' }).map(r => r.id), ['e', 'c'])
+  const deviceLocal = [record('x', new Date(2026, 11, 7, 0, 1).toISOString()), record('y', new Date(2026, 11, 6, 23, 59).toISOString())]
+  assert.deepEqual(viewReminders(deviceLocal, 'all', { day: '2026-12-06', now }).map(r => r.id), ['y'])
+})
+
+test('cancellation uses only the exact scoped row and requires the selected ID in the cancelled reply', async () => {
+  const reminder = record('a', noon)
+  const cancelled = { id: 'a', status: 'cancelled', sendAt: noon }
+  const options = { accountId: 'alice', reminder, invoke: async (op, input) => {
+    assert.equal(op, 'cancel')
+    assert.deepEqual(input, { accountId: 'alice', id: 'a' })
+    return cancelled
+  } }
+  assert.deepEqual(await cancelReminder(options), cancelled)
+  await assert.rejects(cancelReminder({ ...options, accountId: 'bob', invoke: assert.fail }), /invalid_account_id/)
+  await assert.rejects(cancelReminder({ ...options, reminder: { ...reminder, canCancel: false }, invoke: assert.fail }), /cannot_cancel/)
+  await assert.rejects(cancelReminder({ ...options, invoke: async () => ({ ...cancelled, id: 'b' }) }), /workflow_mismatch/)
+  await assert.rejects(cancelReminder({ ...options, invoke: async () => { throw Error('cannot_cancel') } }), /cannot_cancel/)
+})
+
+test('the capability check runs once before commands and hides a reply arriving after the page closes', async () => {
+  const { createWorkflowInvoker } = await import('./src/lib/workflow.js')
+  const questions = []
+  let visible = true
+  const api = { agent: { invokeAgentApi({ body }) {
+    questions.push(body.question)
+    const stream = { close() {} }
+    queueMicrotask(() => {
+      const reply = body.question === '查询' ? { protocol: 'tradewind-reminders-v1' } : { items: [], nextCursor: '' }
+      stream.onmessage({ type: 'end', data: { message: { final_answer: { reply: 'TRADEWIND_RESULT\n' + JSON.stringify(reply) } } } })
+    })
+    return stream
+  } } }
+  const invoke = createWorkflowInvoker(api, 'configured-bot', () => visible)
+  await invoke('list', { accountId: 'alice' })
+  await invoke('list', { accountId: 'alice' })
+  assert.equal(questions.filter(q => q === '查询').length, 1)
+  const pending = createWorkflowInvoker(api, 'configured-bot', () => visible)('schedule', { content: '须在页面内提交' })
+  visible = false
+  await assert.rejects(pending, /page_hidden/)
+  assert.equal(questions.length, 4)
+  assert.equal(questions.at(-1), '查询')
+})
+
+test('the earlier workflow echo cannot authorize a structured command', async () => {
+  const { createWorkflowInvoker } = await import('./src/lib/workflow.js')
+  const questions = []
+  const api = { agent: { invokeAgentApi({ body }) {
+    questions.push(body.question)
+    const stream = { close() {} }
+    queueMicrotask(() => stream.onmessage({ type: 'end', data: { message: { content: '查询 当前用户' } } }))
+    return stream
+  } } }
+  const invoke = createWorkflowInvoker(api, 'older-bot', () => true)
+  await assert.rejects(invoke('cancel', { id: 'selected' }), /workflow_empty_reply/)
+  assert.deepEqual(questions, ['查询'])
 })
