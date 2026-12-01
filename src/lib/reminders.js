@@ -23,7 +23,7 @@ export async function listReminders({ accountId, invoke }) {
     if (!Array.isArray(page?.items) || typeof page.nextCursor !== 'string') throw Error('workflow_mismatch')
     for (const row of page.items) {
       if (!row || recipient(row.accountId) !== account || typeof row.id !== 'string' || !row.id ||
-          typeof row.content !== 'string' || typeof row.canCancel !== 'boolean' || !Object.hasOwn(statusNames, row.status) ||
+          typeof row.content !== 'string' || typeof row.canCancel !== 'boolean' || !Object.prototype.hasOwnProperty.call(statusNames, row.status) ||
           typeof row.sendAt !== 'string' || !Number.isFinite(Date.parse(row.sendAt))) throw Error('workflow_mismatch')
       rows.set(row.id, row)
     }

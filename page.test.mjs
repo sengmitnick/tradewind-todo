@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
-import test from 'node:test'
+import test, { afterEach } from 'node:test'
 
 // Load the real Ink page, replacing only the device modules and the private configuration.
 const pageUrl = new URL('./src/pages/index/index.ink', import.meta.url).href
@@ -35,6 +35,19 @@ try { definition = (await import(pageUrl)).default } finally { hooks.deregister(
 
 const future = minutes => new Date(Date.now() + minutes * 60000).toISOString()
 
+const nativeStorageCalls = []
+function unsupportedStorage(method) {
+  return () => {
+    nativeStorageCalls.push(method)
+    throw Error('lock_shared() not supported')
+  }
+}
+
+afterEach(() => {
+  delete globalThis.getApp
+  assert.deepEqual(nativeStorageCalls.splice(0), [], 'page actions must never access native storage')
+})
+
 function keyUp(page, code) {
   let consumed = false
   page.onKeyUp({ code, preventDefault() { consumed = true } })
@@ -54,13 +67,20 @@ function storedReminder(id, content, minutes, status = 'queued') {
 }
 
 function glasses() {
-  const storage = new Map()
+  let runtime = { globalData: {} }
   const calls = []
   const spoken = []
   const rows = new Map()
   const requests = new Map()
   const connection = { loseNextScheduleReply: false, accountId: 'alice' }
   let previousPage
+  globalThis.getApp = () => {
+    if (connection.failNextAppLookup) {
+      connection.failNextAppLookup = false
+      throw Error('App temporarily unavailable')
+    }
+    return runtime
+  }
 
   function plugin(input) {
     switch (input.op) {
@@ -87,9 +107,9 @@ function glasses() {
   }
 
   Object.assign(device, {
-    getStorageSync: key => structuredClone(storage.get(key)),
-    setStorageSync: (key, value) => storage.set(key, structuredClone(value)),
-    removeStorageSync: key => storage.delete(key),
+    getStorageSync: unsupportedStorage('getStorageSync'),
+    setStorageSync: unsupportedStorage('setStorageSync'),
+    removeStorageSync: unsupportedStorage('removeStorageSync'),
     speech: { playTTS: message => spoken.push(message) },
     api: {
       account: { getProfile: async () => {
@@ -121,10 +141,21 @@ function glasses() {
     },
   })
 
-  // Each voice tool call opens a new page. Storage and the remote rows outlive the page.
-  function launch(query) {
+  function closePage() {
     previousPage?.onHide()
     previousPage?.onUnload()
+    previousPage = null
+  }
+
+  function coldStart(query) {
+    closePage()
+    runtime = { globalData: {} }
+    return launch(query).ready
+  }
+
+  // Voice commands reopen the Ink page in the current app runtime.
+  function launch(query) {
+    closePage()
     const opened = Promise.withResolvers()
     const page = { ...definition, data: structuredClone(definition.data), setData(update) {
       Object.assign(this.data, update)
@@ -135,7 +166,7 @@ function glasses() {
     page.onShow()
     return { page, ready: opened.promise }
   }
-  return { launch, open: query => launch(query).ready, spoken, rows, connection, calls: op => calls.filter(input => input.op === op) }
+  return { launch, open: query => launch(query).ready, coldStart, spoken, rows, connection, calls: op => calls.filter(input => input.op === op) }
 }
 
 test('voice creation submits the spoken content and time, and incomplete turns persist across pages', async () => {
@@ -233,7 +264,7 @@ test('spoken cancellation disambiguates identical names and confirms the origina
   assert.equal(second.status, 'cancelled')
 })
 
-test('a lost schedule acknowledgement reuses the original requestId and time from device storage after reopening', async () => {
+test('after a lost acknowledgement, another page in the same session retries the original requestId and time', async () => {
   const app = glasses()
   app.connection.loseNextScheduleReply = true
   const page = await app.open({ action: 'create', content: '带充电线', delaySeconds: 900 })
@@ -248,6 +279,67 @@ test('a lost schedule acknowledgement reuses the original requestId and time fro
   assert.ok(original.requestId)
   assert.equal(app.rows.size, 1)
   assert.equal((await app.open({ action: 'upcoming' })).data.title, '带充电线')
+})
+
+test('a temporary getApp failure still allows a retry using the active session and the next page to query the cloud', async () => {
+  const app = glasses()
+  app.connection.loseNextScheduleReply = true
+  await app.open({ action: 'create', content: '给翻页笔充电', delaySeconds: 600 })
+  const [original] = app.calls('schedule')
+  app.connection.failNextAppLookup = true
+  const page = await app.open({ action: 'retry' })
+  assert.equal(app.connection.failNextAppLookup, false)
+  assert.equal(page.data.title, original.content)
+  assert.deepEqual(app.calls('schedule'), [original, original])
+  assert.equal(app.calls('prepare').length, 1)
+  assert.equal((await app.open({})).data.title, original.content)
+  assert.equal(app.rows.size, 1)
+})
+
+test('after a cold start a lost acknowledgement is reconciled by querying the cloud, even on explicit retry', async () => {
+  const app = glasses()
+  app.connection.loseNextScheduleReply = true
+  const pending = await app.open({ action: 'create', content: '归还展台钥匙', delaySeconds: 900 })
+  assert.match(pending.data.primaryText, /重试/)
+  const listsBeforeRestart = app.calls('list').length
+  const page = await app.coldStart({})
+  assert.equal(page.data.title, '归还展台钥匙')
+  assert.ok(app.calls('list').length > listsBeforeRestart)
+  await app.open({ action: 'retry' })
+  assert.equal(app.calls('prepare').length, 1)
+  assert.equal(app.calls('schedule').length, 1)
+  assert.equal(app.calls('cancel').length, 0)
+  assert.equal(app.rows.size, 1)
+})
+
+test('a cold start drops a pending cancellation, including when confirmCancel is the launch action', async () => {
+  const app = glasses()
+  const row = storedReminder('reserved', '拿话筒', 15)
+  app.rows.set(row.id, row)
+  await app.open({ action: 'cancel', content: row.content })
+  assert.match(app.spoken.at(-1), /确认取消/)
+  const listsBeforeRestart = app.calls('list').length
+  await app.coldStart({ action: 'confirmCancel' })
+  assert.ok(app.calls('list').length > listsBeforeRestart)
+  assert.equal(app.calls('cancel').length, 0)
+  assert.equal(row.status, 'queued')
+})
+
+test('an uncertain request remains scoped to its account across glasses handoffs', async () => {
+  const app = glasses()
+  app.connection.loseNextScheduleReply = true
+  await app.open({ action: 'create', content: '拿演示机', delaySeconds: 900 })
+  const [original] = app.calls('schedule')
+  app.connection.accountId = 'bob'
+  const other = await app.open({ action: 'retry' })
+  assert.match(other.data.title, /没有待提醒/)
+  assert.equal(app.calls('schedule').length, 1)
+  assert.equal(app.calls('list').at(-1).accountId, 'bob')
+  app.connection.accountId = 'alice'
+  await app.open({ action: 'retry' })
+  assert.deepEqual(app.calls('schedule'), [original, original])
+  assert.equal(app.calls('prepare').length, 1)
+  assert.equal(app.rows.size, 1)
 })
 
 test('read, next and previous speak the original numbered results across pages even after an earlier reminder arrives', async () => {

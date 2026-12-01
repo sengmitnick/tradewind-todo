@@ -19,7 +19,7 @@ import wx from 'wx'
 import { createOpenAPI } from 'open'
 import { debugProfile, workflowAgentId, workflowReady } from '../../lib/config.js'
 import { createWorkflowInvoker, newLocalId } from '../../lib/workflow.js'
-import { storageKey, absoluteTime, hasPendingTicket, submitTask } from '../../lib/todo.js'
+import { reminderSession, absoluteTime, hasPendingTicket, submitTask } from '../../lib/todo.js'
 import { recognizeSpeech, parseSpeech } from '../../lib/voice.js'
 import { listReminders, viewReminders, findReminders, cancelReminder, statusText } from '../../lib/reminders.js'
 
@@ -49,6 +49,13 @@ const errors = {
   idempotency_conflict: '此次请求和原预约不一致，请先查看记录。',
 }
 const contextTTL = 5 * 60 * 1000
+const stageHints = {
+  open: '未能连接 Rokid 账号服务，请重试。',
+  profile: '未能读取 Rokid 账号，请重试。',
+  session: '未能打开本次提醒会话，请重新打开信风提醒。',
+  workflow: '未能取得工作流结果，请重试。',
+  display: '提醒列表暂时无法显示，请重新读取。',
+}
 const pad = n => String(n).padStart(2, '0')
 const clock = iso => {
   const d = new Date(iso)
@@ -80,12 +87,12 @@ async function accountStep(work, timeoutError) {
     return await Promise.race([work, deadline])
   } finally { clearTimeout(timer) }
 }
-function recent(key) {
-  const ctx = wx.getStorageSync(key)
+function recent(session) {
+  const ctx = session?.interaction
   return ctx?.until > Date.now() ? ctx : {}
 }
-function remember(key, data) {
-  wx.setStorageSync(key, { ...data, until: Date.now() + contextTTL })
+function remember(session, data) {
+  session.interaction = { ...data, until: Date.now() + contextTTL }
 }
 
 export default {
@@ -201,6 +208,7 @@ export default {
     this.setData({ busy: true })
     this._lastAction = query
     this._lastSelection = selected
+    let stage = 'open'
     try {
       if (debugProfile && action !== 'profile') {
         this.card('debug', '账号调试模式', '单击后将当前 Rokid 账号信息写入 Studio 日志。', '打印账号')
@@ -217,6 +225,7 @@ export default {
       this.showConnection('正在连接 Rokid 账号服务…')
       const api = await accountStep(createOpenAPI(), 'open_service_timeout')
       if (!current()) return
+      stage = 'profile'
       this.showConnection('正在读取 Rokid 账号…')
       const profile = await accountStep(api.account.getProfile(), 'account_profile_timeout')
       const account = profile?.data || profile
@@ -232,20 +241,22 @@ export default {
         return
       }
       const accountId = account.accountId
-      const key = storageKey(workflowAgentId, accountId)
-      const stateKey = key + '/interaction'
-      const actorKey = 'tradewind.reminders.actor/' + workflowAgentId
-      if (wx.getStorageSync(actorKey) !== accountId) {
-        wx.removeStorageSync(stateKey)
-        wx.setStorageSync(actorKey, accountId)
-      }
+      stage = 'session'
+      const session = reminderSession(workflowAgentId, accountId)
       this.showConnection('正在连接提醒工作流…')
       if (this._sessionAccount !== accountId || !this._conversation) {
         this._sessionAccount = accountId
         this._conversation = newLocalId().replace(/-/g, '').slice(0, 32)
       }
-      const invoke = createWorkflowInvoker(api, workflowAgentId, current, this._conversation)
-      const ctx = { key, stateKey, accountId, invoke, current }
+      const callWorkflow = createWorkflowInvoker(api, workflowAgentId, current, this._conversation)
+      stage = 'display'
+      const invoke = async (op, payload) => {
+        stage = 'workflow'
+        const reply = await callWorkflow(op, payload)
+        stage = 'display'
+        return reply
+      }
+      const ctx = { session, accountId, invoke, current }
       this._account = accountId
       if (action === 'home') {
         const rows = await listReminders({accountId, invoke})
@@ -256,9 +267,10 @@ export default {
         this._view = 'pending'
         this._day = ''
         this._isHome = true
-        remember(stateKey, first ? { ids: [first.id], view: 'pending', position: 0 } : {})
+        remember(session, first ? { ids: [first.id], view: 'pending', position: 0 } : {})
         this.showHome(first ? first.content : '当前没有待提醒事项',
           first ? '最近一条 · ' + clock(first.sendAt) + ' · 共 ' + pending.length + ' 条' : '', this._focus)
+        console.info('[信风提醒] home list ready')
         return
       }
       if (action === 'create' && selected) {
@@ -272,7 +284,7 @@ export default {
         }
       }
       if (action === 'resume') {
-        const context = recent(stateKey)
+        const context = recent(session)
         if (context.cancelId) return await this.cancelIntent('resumeCancel', {}, ctx)
         if (context.draft) return await this.createReminder('create', {}, ctx)
         if (context.candidates) return await this.cancelIntent('resumeSelection', {}, ctx)
@@ -280,16 +292,16 @@ export default {
       }
       if (['read', 'next', 'previous'].includes(action)) return await this.readRow(ctx, action, query.index)
       if (action === 'abandonRetry') {
-        const pending = wx.getStorageSync(key)
-        const notice = pending && !pending.reminderId ? '已放弃本机重试，已发出的预约仍可在记录中查看。' : '没有待重试的预约。'
-        if (pending && !pending.reminderId) wx.removeStorageSync(key)
+        const pending = session.task
+        const notice = pending && !pending.reminderId ? '已放弃本机重试，已发出的预约仍可在记录中查看。' : '本次打开没有待重试的预约，可查看已有提醒。'
+        if (pending && !pending.reminderId) session.task = null
         return await this.loadList(ctx, 'pending', '', notice)
       }
       if (action === 'create' || action === 'retry') return await this.createReminder(action, query, ctx)
       if (action === 'cancel' || action === 'confirmCancel') return await this.cancelIntent(action, query, ctx, selected)
       if (action === 'dismiss') {
-        const notice = recent(stateKey).cancelId ? '已保留原提醒。' : '已返回待提醒。'
-        remember(stateKey, {})
+        const notice = recent(session).cancelId ? '已保留原提醒。' : '已返回待提醒。'
+        remember(session, {})
         return await this.loadList(ctx, 'pending', '', notice)
       }
       const view = { upcoming: 'pending', history: 'history', overdue: 'overdue', all: 'all' }[action]
@@ -297,8 +309,10 @@ export default {
       return await this.loadList(ctx, view, localDay(query.date))
     } catch (error) {
       if (!current()) return
-      const code = error?.message || ''
-      const hint = errors[code] || (/[\u3400-\u9fff]/.test(code) ? code : '未能取得工作流结果，请检查网络或工作流配置。')
+      const code = typeof error?.message === 'string' ? error.message : ''
+      const kind = ['TypeError', 'RangeError', 'ReferenceError'].includes(error?.name) ? error.name : 'Error'
+      console.warn('[信风提醒] page stage=' + stage + ' kind=' + kind)
+      const hint = errors[code] || (/[\u3400-\u9fff]/.test(code) ? code : stageHints[stage])
       if (action === 'home') {
         this.showHome('暂时读不到待提醒', hint, this._focus)
         this.menu([...mainMenu, ['home', '重新读取']], this._focus)
@@ -316,7 +330,7 @@ export default {
     }
   },
   async createReminder(action, query, ctx) {
-    let task = wx.getStorageSync(ctx.key)
+    let task = ctx.session.task
     if (task?.reminderId) task = null
     if (hasPendingTicket(task)) {
       this.card('legacy', '旧版预约待核对', task.content, '查看记录', '放弃原重试', '核对后可说「放弃上次重试」。')
@@ -328,9 +342,9 @@ export default {
       say('上次预约结果待确认，请说重试，或查看提醒后说放弃上次重试。')
       return
     }
-    if (action === 'retry' && !task) return await this.loadList(ctx, 'pending', '', '没有待重试的预约。')
+    if (action === 'retry' && !task) return await this.loadList(ctx, 'pending', '', '本次打开没有待重试的预约，可查看已有提醒。')
     if (!task) {
-      const old = recent(ctx.stateKey).draft || {}
+      const old = recent(ctx.session).draft || {}
       const inputContent = typeof query.content === 'string' ? query.content.trim() : ''
       const content = inputContent || old.content || ''
       if ([...content].length > 256) throw Error('提醒内容最多 256 个字，请说得短一些。')
@@ -346,25 +360,25 @@ export default {
       }
       if (sendAt && Date.parse(sendAt) <= Date.now()) sendAt = ''
       if (!content || !sendAt) {
-        remember(ctx.stateKey, { draft: { content, sendAt } })
+        remember(ctx.session, { draft: { content, sendAt } })
         const question = !content ? '需要提醒你什么？' : '什么时候提醒你？'
         this.card('draft', question, content || (sendAt ? clock(sendAt) : ''), '说话', '查看提醒', '请用语音补充。', '创建提醒')
         say(question)
         return
       }
-      remember(ctx.stateKey, {})
+      remember(ctx.session, {})
       task = { operationId: newLocalId(), content, sendAt }
-      wx.setStorageSync(ctx.key, task)
+      ctx.session.task = task
     }
     this.card('submitting', '正在预约', task.content)
     let confirmed
-    const sameTask = () => wx.getStorageSync(ctx.key)?.operationId === task.operationId
+    const sameTask = () => ctx.session.task?.operationId === task.operationId
     try {
       confirmed = await submitTask({ task, accountId: ctx.accountId, invoke: ctx.invoke,
-        save: value => { if (sameTask()) wx.setStorageSync(ctx.key, value) } })
+        save: value => { if (sameTask()) ctx.session.task = value } })
     } catch (error) {
       if (['monthly_quota_exceeded', 'invalid_content', 'invalid_account_id', 'invalid_send_at', 'invalid_request_id'].includes(error?.message)) {
-        if (sameTask()) wx.removeStorageSync(ctx.key)
+        if (sameTask()) ctx.session.task = null
         if (!ctx.current()) return
         const message = errors[error.message] || '工作流拒绝了本次预约。'
         this.card('rejected', message, task.content, '查看提醒', '', '可以重新说出提醒。')
@@ -398,7 +412,7 @@ export default {
       (view === 'pending' ? '' : '，' + statusText(first)) + (items.length > 1 ? '。可以说下一条。' : '') : lead + '，没有记录。')
   },
   async readRow(ctx, action, index) {
-    const previous = recent(ctx.stateKey)
+    const previous = recent(ctx.session)
     if (!previous.ids?.length) return await this.loadList(ctx, 'pending')
     const offset = action === 'next' ? 1 : -1
     const pos = action === 'read' ? Number(index) - 1 : (previous.position || 0) + offset
@@ -418,12 +432,12 @@ export default {
   present(ctx, items, view, notice = '', focusId) {
     this._rows = items
     this._rowAccount = ctx.accountId
-    this._stateKey = ctx.stateKey
+    this._rowSession = ctx.session
     this._position = Math.max(0, items.findIndex(row => row.id === focusId))
     this._group = view
     this._notice = notice
     // Remember the exact numbered rows spoken to this account. Never resolve an ordinal against a reordered list.
-    remember(ctx.stateKey, { ids: items.map(r => r.id), candidates: view === 'matches', view, day: this._day, position: this._position })
+    remember(ctx.session, { ids: items.map(r => r.id), candidates: view === 'matches', view, day: this._day, position: this._position })
     this.showRow()
   },
   showRow() {
@@ -443,7 +457,7 @@ export default {
     this.setData({ notice: this._notice })
   },
   async cancelIntent(action, query, ctx, selected) {
-    const snapshot = recent(ctx.stateKey)
+    const snapshot = recent(ctx.session)
     const rows = await listReminders({ accountId: ctx.accountId, invoke: ctx.invoke })
     if (!ctx.current()) return
     if (selected && (selected.accountId !== ctx.accountId ||
@@ -469,12 +483,12 @@ export default {
       catch (error) {
         if (!ctx.current()) return
         if (error?.message !== 'cannot_cancel' && error?.message !== 'reminder_not_found') throw error
-        remember(ctx.stateKey, {})
+        remember(ctx.session, {})
         say('提醒状态已改变，请查看最新记录。')
         return await this.refreshAfterChange(ctx, 'history', '提醒状态已改变', row.content)
       }
       if (!ctx.current()) return
-      remember(ctx.stateKey, {})
+      remember(ctx.session, {})
       say('已取消，' + row.content + '。')
       return await this.refreshAfterChange(ctx, 'pending', '已取消 · ' + row.content, row.content)
     }
@@ -512,7 +526,7 @@ export default {
   },
   askCancel(ctx, row) {
     this._shownCancel = { id: row.id, accountId: ctx.accountId }
-    remember(ctx.stateKey, { cancelId: row.id })
+    remember(ctx.session, { cancelId: row.id })
     this.card('confirm', row.content, clock(row.sendAt), '确认取消', '保留提醒', selectHint, '取消这条提醒？')
     this.menu([['secondary','保留提醒'], ['primary','确认取消']])
     say('确认取消' + clock(row.sendAt) + '的' + row.content + '吗？')
@@ -608,8 +622,8 @@ export default {
   move(step) {
     if (this._running || this._stage !== 'list' || !this._rows.length) return
     this._position = (this._position + step + this._rows.length) % this._rows.length
-    const prior = recent(this._stateKey)
-    if (prior.ids?.[this._position] === this._rows[this._position].id) remember(this._stateKey, { ...prior, position: this._position })
+    const prior = recent(this._rowSession)
+    if (prior.ids?.[this._position] === this._rows[this._position].id) remember(this._rowSession, { ...prior, position: this._position })
     this.showRow()
   },
   stopVoice() {

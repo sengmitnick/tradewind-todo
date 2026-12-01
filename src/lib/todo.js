@@ -2,6 +2,35 @@ export function storageKey(workflowAgentId, accountId) {
   return 'tradewind.todo.v1/' + encodeURIComponent(workflowAgentId) + '/' + encodeURIComponent(accountId)
 }
 
+// Ink pages can have separate JS contexts. App.globalData survives page navigation
+// within one run without touching the glasses filesystem.
+function newSessionStore() {
+  return { sessions: Object.create(null), activeScope: '' }
+}
+
+let currentStore = newSessionStore()
+
+export function reminderSession(workflowAgentId, accountId) {
+  try {
+    const data = typeof getApp === 'function' && getApp()?.globalData
+    if (data) {
+      if (!data.reminderStore) data.reminderStore = newSessionStore()
+      currentStore = data.reminderStore || currentStore
+    }
+  } catch {
+    // Some hosts temporarily have no App instance while opening a page.
+  }
+  const key = storageKey(workflowAgentId, accountId)
+  const sessions = currentStore.sessions
+  if (!sessions[key]) sessions[key] = { task: null, interaction: null }
+  if (currentStore.activeScope !== key) {
+    if (sessions[currentStore.activeScope]) sessions[currentStore.activeScope].interaction = null
+    sessions[key].interaction = null
+    currentStore.activeScope = key
+  }
+  return sessions[key]
+}
+
 // A v1 schedule may already have succeeded even if its reply never arrived.
 export function hasPendingTicket(task) {
   return Boolean(task && !task.reminderId && 'ticket' in task)

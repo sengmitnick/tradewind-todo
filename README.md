@@ -58,4 +58,4 @@ npm run pack:public
 | `list` | `accountId, limit`，翻页时附 `cursor` | `items, nextCursor` |
 | `cancel` | `accountId`、选中记录的 `id` | `id, status, sendAt` |
 
-`operationId`、插件签发的 `requestId` 及原始绝对时间会按账号保存在本机，网络中断后可重试同一次预约。列表和投递状态来自信风服务；工作流连接失败时页面显示错误。只有服务端返回 `cancelled` 才显示取消成功。
+本次打开期间，应用在内存中按账号保留 `operationId`、插件签发的 `requestId` 和原定时间，切换页面或网络重试会沿用原预约。应用完全退出后会清空未完成的草稿。若上次提交时没有收到回执，重新打开后先查「全部提醒」核对，应用不会自动重发。列表和投递状态来自信风服务；工作流连接失败时页面显示错误。只有服务端返回 `cancelled` 才显示取消成功。
