@@ -105,7 +105,7 @@ export default {
     if (this._busy) return
     if (this.data.stage === 'bad' || this.data.stage === 'done') { this.nextDraft(); return }
     if (!workflowAgentId) {
-      this.setData({ help: '请先在 Studio 的 lib/config.js 填写发布后的灵珠智能体 ID。' })
+      this.setData({ help: '请在 lib/service-config.local.js 填写后端灵珠智能体 ID。' })
       return
     }
     this._busy = true

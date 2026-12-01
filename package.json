@@ -4,7 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test"
+    "config:init": "node tools/init-service-config.js",
+    "test": "npm run config:init && node --test",
+    "pack": "node tools/pack.js",
+    "pack:public": "node tools/pack.js --public"
   },
   "engines": {
     "node": ">=24"
