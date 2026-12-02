@@ -60,9 +60,17 @@ afterEach(() => {
   assert.deepEqual(nativeStorageCalls.splice(0), [], 'page actions must never access native storage')
 })
 
+function inputClock(t) {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  return milliseconds => { now += milliseconds }
+}
+
 function keyUp(page, code) {
   let consumed = false
-  page.onKeyUp({ code, preventDefault() { consumed = true } })
+  const event = { preventDefault() { consumed = true } }
+  if (code !== undefined) event.code = code
+  page.onKeyUp(event)
   if (code === 'Backspace' && !consumed) defaultBackHandlers.get(page)?.()
   return consumed
 }
@@ -322,6 +330,8 @@ test('a wakeup on the home screen uses only the completed utterance to create a 
   assert.equal(keptFocus, true)
   assert.equal(voice.microphones.length, 1)
   assert.equal(keyUp(page, 'Enter'), true, 'consume the synthetic tap when releasing the long press')
+  assert.equal(keyUp(page, ''), true)
+  assert.equal(keyUp(page), true)
   page.activate({ type: 'tap' })
   assert.equal(mic.stopCount || 0, 0)
   assert.equal(page.data.voiceState, '聆听中')
@@ -455,11 +465,13 @@ test('spoken cancellation disambiguates identical names and confirms the origina
 })
 
 test('after a lost acknowledgement, only a spoken retry on the reopened page resends the original requestId and time', async t => {
+  const advance = inputClock(t)
   const utterance = '重试原预约'
   const voice = voiceHost(t, { [utterance]: ['reminder_control', { action: 'retry' }] })
   const app = glasses()
   app.connection.loseNextScheduleReply = true
   const page = await app.open({ action: 'create', content: '带充电线', delaySeconds: 900 })
+  advance(650)
   assert.match(Object.values(page.data).join(' '), /重试/)
   assert.doesNotMatch(page.data.focusLabel, /重试/)
   await press(page, 'Enter')
@@ -615,7 +627,98 @@ async function choose(page, label) {
   assert.equal(await press(page, 'Enter'), true)
 }
 
-test('a swipe previews each real category; one click browses its rows in place and back returns to that category', async () => {
+test('one physical swipe changes focus once even when the host emits horizontal events before the vertical key', async t => {
+  const advance = inputClock(t)
+  const app = glasses()
+  const pending = storedReminder('pending', '去签到', 10)
+  app.rows.set(pending.id, pending)
+  const page = await app.open({})
+  advance(650)
+  for (const code of ['GlobalHook', 'ArrowLeft', 'ArrowRight', 'F7']) {
+    await press(page, code)
+    assert.equal(page.data.focusLabel, '待提醒', code)
+  }
+  page.onKeyUp({code: 'ArrowRight'})
+  page.onKeyUp({code: 'ArrowDown'})
+  assert.equal(page.data.focusLabel, '提醒记录')
+  for (const code of ['ArrowLeft', 'ArrowLeft', 'ArrowUp']) page.onKeyUp({code})
+  assert.equal(page.data.focusLabel, '待提醒')
+  page.onKeyUp({code: 'Enter'})
+  assert.equal(page.data.primaryText, '取消这条')
+  page.onKeyUp({})
+  assert.equal(page.data.focusLabel, '保留提醒')
+  for (const code of ['ArrowRight', 'ArrowDown']) page.onKeyUp({code})
+  assert.equal(page.data.focusLabel, '确认取消')
+  for (const code of ['ArrowLeft', 'ArrowLeft', 'ArrowUp']) page.onKeyUp({code})
+  assert.equal(page.data.focusLabel, '保留提醒')
+  assert.equal(pending.status, 'queued')
+  assert.equal(app.calls('cancel').length, 0)
+})
+
+test('fresh and reused pages suppress the opening gesture tail but accept a deliberate tap after 650 ms', async t => {
+  const advance = inputClock(t)
+  const app = glasses()
+  const row = storedReminder('pending', '领场地钥匙', 8)
+  app.rows.set(row.id, row)
+  const page = await app.open({})
+  for (const code of ['', undefined, 'Enter']) {
+    advance(649)
+    assert.equal(keyUp(page, 'Enter'), true)
+    assert.equal(keyUp(page, ''), true)
+    assert.equal(keyUp(page), true)
+    page.activate({type: 'tap'})
+    assert.equal(page.data.focusLabel, '待提醒')
+    assert.equal(page.data.counter, '1 条')
+    advance(1)
+    assert.equal(await press(page, code), true)
+    assert.equal(page.data.primaryText, '取消这条')
+    assert.equal(page.data.counter, '1 / 1')
+    page.onHide()
+    page.onShow()
+    await until(() => !page.data.busy, 'the reused page must finish refreshing')
+  }
+  assert.equal(app.calls('prepare').length, 0)
+  assert.equal(app.calls('schedule').length, 0)
+  assert.equal(app.calls('cancel').length, 0)
+})
+
+test('while home is loading, swipes select a category and taps wait for its rows without starting any operation', async t => {
+  const advance = inputClock(t)
+  const app = glasses()
+  const profile = app.connection.profileGate = Promise.withResolvers()
+  const list = app.connection.listGate = Promise.withResolvers()
+  const sent = storedReminder('sent', '已送达的票据', -12, 'sent')
+  app.rows.set(sent.id, sent)
+  const {page, ready} = app.launch({})
+  advance(650)
+  assert.equal(await press(page, 'ArrowDown'), true)
+  assert.equal(page.data.focusLabel, '提醒记录')
+  assert.equal(page.data.busy, true)
+  assert.equal(await press(page, ''), true)
+  assert.equal(page.data.focusLabel, '提醒记录')
+  assert.equal(app.calls('list').length, 0)
+  profile.resolve()
+  await until(() => app.calls('list').length === 1, 'the original read must reach the workflow')
+  assert.equal(await press(page, 'Enter'), true)
+  page.activate({type: 'tap'})
+  assert.equal(page.data.focusLabel, '提醒记录')
+  list.resolve()
+  await ready
+  assert.equal(page.data.focusLabel, '提醒记录')
+  assert.equal(page.data.title, sent.content)
+  assert.equal(page.data.counter, '1 条')
+  advance(300)
+  assert.equal(await press(page, 'Enter'), true)
+  assert.equal(page.data.counter, '1 / 1')
+  assert.equal(app.connection.profileReads, 1)
+  assert.equal(app.calls('list').length, 1)
+  assert.equal(app.calls('prepare').length, 0)
+  assert.equal(app.calls('schedule').length, 0)
+  assert.equal(app.calls('cancel').length, 0)
+})
+
+test('a swipe previews each real category; one click browses its rows in place and back returns to that category', async t => {
+  const advance = inputClock(t)
   const app = glasses()
   for (const row of [
     storedReminder('a', '早上发资料', -60, 'sent'),
@@ -625,29 +728,30 @@ test('a swipe previews each real category; one click browses its rows in place a
   const page = await app.open({})
   assert.equal(page.data.focusLabel, '待提醒')
   assert.match(page.data.title, /没有待提醒/)
-  await press(page, 'ArrowRight')
+  advance(650)
+  await press(page, 'ArrowDown')
   assert.equal(page.data.focusLabel, '提醒记录')
   assert.equal(page.data.title, '下午前寄出')
   await press(page, 'Enter')
   assert.equal(page.data.title, '下午前寄出')
   assert.equal(page.data.counter, '1 / 3')
-  await press(page, 'ArrowRight')
+  await press(page, 'ArrowDown')
   assert.equal(page.data.title, '刚刚收到')
-  await press(page, 'ArrowRight')
+  await press(page, 'ArrowDown')
   assert.equal(page.data.title, '早上发资料')
   assert.equal(await press(page, 'Backspace'), true)
   assert.equal(page.data.focusLabel, '提醒记录')
-  await press(page, 'ArrowRight')
+  await press(page, 'ArrowDown')
   assert.equal(page.data.focusLabel, '已到点')
   assert.equal(page.data.title, '刚刚收到')
   await press(page, 'Enter')
   assert.equal(page.data.counter, '1 / 2')
-  await press(page, 'ArrowRight')
+  await press(page, 'ArrowDown')
   assert.equal(page.data.title, '早上发资料')
   // Delivered items have no separate detail or cancellation screen.
   await press(page, 'Enter')
   assert.equal(page.data.focusLabel, '已到点')
-  await press(page, 'ArrowRight')
+  await press(page, 'ArrowDown')
   assert.equal(page.data.focusLabel, '全部提醒')
   assert.equal(page.data.title, '早上发资料')
   assert.equal(app.host.closes, 0)
@@ -704,7 +808,7 @@ test('cancelling during interpretation removes the overlay, preserves selection 
   const pending = storedReminder('queued', '提醒上台', 15)
   for (const row of [old, pending]) app.rows.set(row.id, row)
   const page = await app.open({})
-  await press(page, 'ArrowRight')
+  await press(page, 'ArrowDown')
   assert.equal(page.data.focusLabel, '提醒记录')
   page.onVoiceWakeup({ keyword: 'clickAiAssist', preventDefault() {} })
   voice.microphones[0].say(utterance)
@@ -782,6 +886,7 @@ test('a hidden page discards late speech callbacks and returning to it quietly r
 })
 
 test('showing the same page without a new command always leaves history or cancellation for the quiet upcoming home', async t => {
+  const advance = inputClock(t)
   const voice = voiceHost(t)
   const app = glasses()
   const pending = storedReminder('upcoming', '签到', 10)
@@ -806,10 +911,11 @@ test('showing the same page without a new command always leaves history or cance
     assert.equal(app.calls('cancel').length, 0)
   }
 
-  await press(page, 'ArrowRight')
+  await press(page, 'ArrowDown')
   assert.equal(page.data.focusLabel, '提醒记录')
   assert.equal(page.data.title, sent.content)
   await reopen()
+  advance(650)
   await press(page, 'Enter')
   await press(page, 'Enter')
   assert.equal(page.data.focusLabel, '保留提醒')
@@ -941,7 +1047,7 @@ test('a host can reuse a hidden page for a new account after exit, but cannot re
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(page.data.title, bob.content)
   assert.equal(page.data.focusLabel, '待提醒')
-  assert.equal(await press(page, 'ArrowRight'), true)
+  assert.equal(await press(page, 'ArrowDown'), true)
   assert.equal(page.data.focusLabel, '提醒记录')
   assert.equal(page.data.title, history.content)
   assert.ok(!JSON.stringify(renders.slice(firstNewRender)).includes(alice.content))
@@ -958,7 +1064,8 @@ test('a host can reuse a hidden page for a new account after exit, but cannot re
   assert.equal(renders.length, finalRender)
 })
 
-test('clicking a pending row asks about that row in place and only an explicit confirmation cancels it', async () => {
+test('clicking a pending row asks about that row in place and only an explicit confirmation cancels it', async t => {
+  const advance = inputClock(t)
   const app = glasses()
   const first = storedReminder('a', '去取快递', 10)
   const second = storedReminder('b', '去取快递', 20)
@@ -966,8 +1073,9 @@ test('clicking a pending row asks about that row in place and only an explicit c
   app.rows.set(second.id, second)
   for (const cancel of [false, true]) {
     const page = await app.open({})
+    advance(650)
     await press(page, 'Enter')
-    await press(page, 'ArrowRight')
+    await press(page, 'ArrowDown')
     assert.equal(page.data.counter, '2 / 2')
     await press(page, 'Enter')
     assert.equal(page.data.focusLabel, '保留提醒')
@@ -991,14 +1099,16 @@ test('clicking a pending row asks about that row in place and only an explicit c
 })
 
 test('back unwinds speech, cancellation and the selected reminder one step at a time', async t => {
+  const advance = inputClock(t)
   const app = glasses()
   const voice = voiceHost(t)
   for (const row of [storedReminder('first', '整理会场', 10), storedReminder('second', '送还麦克风', 20)]) {
     app.rows.set(row.id, row)
   }
   const page = await app.open({})
+  advance(650)
   await press(page, 'Enter')
-  await press(page, 'ArrowRight')
+  await press(page, 'ArrowDown')
   assert.equal(page.data.counter, '2 / 2')
   await press(page, 'Enter')
   assert.equal(page.data.focusLabel, '保留提醒')
@@ -1025,13 +1135,13 @@ test('back unwinds speech, cancellation and the selected reminder one step at a 
 
 for (const order of [['key', 'tap'], ['tap', 'key']]) {
   test('one gesture reported as ' + order.join(' then ') + ' activates the focused reminder only once', async t => {
+    const advance = inputClock(t)
     const app = glasses()
     const row = storedReminder('primary', '领取物料', 10)
     app.rows.set(row.id, row)
     const page = await app.open({})
     const loadedLists = app.calls('list').length
-    let inputTime = Date.now()
-    t.mock.method(Date, 'now', () => inputTime)
+    advance(650)
     async function deliver(source) {
       if (source === 'key') assert.equal(keyUp(page, 'Enter'), true)
       else page.activate({ type: 'tap' })
@@ -1042,11 +1152,11 @@ for (const order of [['key', 'tap'], ['tap', 'key']]) {
     assert.equal(page.data.counter, '1 / 1')
     assert.equal(page.data.primaryText, '取消这条')
     assert.equal(app.calls('list').length, loadedLists, 'browsing must reuse the rows already read on the home screen')
-    inputTime += 30
+    advance(30)
     await deliver(order[1])
     assert.equal(page.data.section, '待提醒')
     assert.equal(page.data.primaryText, '取消这条', 'a duplicate event must not advance to confirmation')
-    inputTime += 1000
+    advance(1000)
     await deliver(order[1])
     assert.equal(page.data.focusLabel, '保留提醒', 'a separate tap may open confirmation')
     assert.equal(app.calls('cancel').length, 0)
@@ -1055,25 +1165,27 @@ for (const order of [['key', 'tap'], ['tap', 'key']]) {
 }
 
 test('two independent Enter key events can advance a cached category and its item without waiting for tap debounce', async t => {
+  const advance = inputClock(t)
   const app = glasses()
   const row = storedReminder('scheduled', '带上钥匙', 8)
   app.rows.set(row.id, row)
   const page = await app.open({})
-  let inputTime = Date.now()
-  t.mock.method(Date, 'now', () => inputTime)
+  advance(650)
   await press(page, 'Enter')
   assert.equal(page.data.primaryText, '取消这条')
-  inputTime += 30
+  advance(30)
   await press(page, 'Enter')
   assert.equal(page.data.focusLabel, '保留提醒')
   assert.equal(app.calls('cancel').length, 0)
 })
 
-test('a queued reminder in history can be read there without selecting it for cancellation', async () => {
+test('a queued reminder in history can be read there without selecting it for cancellation', async t => {
+  const advance = inputClock(t)
   const app = glasses()
   const row = storedReminder('still-queued', '准备讲稿', -1, 'queued')
   app.rows.set(row.id, row)
   const page = await app.open({})
+  advance(650)
   await choose(page, '提醒记录')
   assert.equal(page.data.title, row.content)
   await press(page, 'Enter')
@@ -1135,6 +1247,7 @@ test('one registered full-screen layout displays the upcoming reminder as the in
 })
 
 test('an account timeout remains on the same home and a successful retry restores the upcoming category', async t => {
+  const advance = inputClock(t)
   const app = glasses()
   const profileGate = app.connection.profileGate = Promise.withResolvers()
   const { page, ready } = app.launch({})
@@ -1143,6 +1256,7 @@ test('an account timeout remains on the same home and a successful retry restore
   await ready
   assert.match(page.data.detail + page.data.title, /超时/)
   app.connection.profileGate = null
+  advance(650)
   await choose(page, '重新读取')
   assert.match(page.data.title, /没有待提醒/)
   assert.equal(page.data.focusLabel, '待提醒')

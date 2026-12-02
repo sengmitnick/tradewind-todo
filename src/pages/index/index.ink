@@ -43,6 +43,7 @@ function launchCommand(query) {
   return input
 }
 const selectHint = '滑动选择 · 单击确认'
+const clickGuardMs = 650
 const errors = {
   open_service_timeout: '连接 Rokid 账号服务超时，请重试。',
   account_profile_timeout: '读取 Rokid 账号超时，请重试。',
@@ -139,6 +140,7 @@ export default {
     if (this._unloaded || this._active) return
     this._closing = false
     this._active = true
+    this._clickGuardUntil = Date.now() + clickGuardMs
     if (!this._command) this._homeIndex = 0
     const query = this._command || { action: 'home' }
     this._command = null
@@ -600,7 +602,7 @@ export default {
   clickSelection(source) {
     if (!this._active || this._closing) return
     const now = Date.now()
-    if (now < this._voiceGuardUntil) return
+    if (now < this._clickGuardUntil) return
     // Some hosts deliver one temple click as both Enter and a focused element tap.
     if (this._lastClick && this._lastClick.source !== source && now - this._lastClick.time < 250) {
       this._lastClick = null
@@ -655,7 +657,7 @@ export default {
     }
     this._voiceTurn = (this._voiceTurn || 0) + 1
     if (this.data.voiceState) {
-      this._voiceGuardUntil = Date.now() + 650
+      this._clickGuardUntil = Date.now() + clickGuardMs
       this.setData({ voiceState: '', voiceTranscript: '', voiceCaption: '', voicePulse: 0 })
     }
   },
@@ -700,33 +702,36 @@ export default {
     if (!this._active || this._closing || !this.data.voiceEnabled) return
     if (this.data.voiceState) {
       event?.preventDefault?.()
-      this._voiceGuardUntil = Date.now() + 650
+      this._clickGuardUntil = Date.now() + clickGuardMs
       this._stopMic?.refresh?.()
       return
     }
     if (this._running && !this._isHome) return
     event?.preventDefault?.()
-    this._voiceGuardUntil = Date.now() + 650
+    this._clickGuardUntil = Date.now() + clickGuardMs
     this.listen()
   },
   onKeyUp(event) {
+    if (!event) return
+    const code = event.code ?? ''
     if (this._closing) {
       // If neither route closed the agent, another intentional Back can retry the host default.
-      if (event.code !== 'Backspace' || event.repeat || !this._active || this._closeTimer != null) event.preventDefault()
+      if (code !== 'Backspace' || event.repeat || !this._active || this._closeTimer != null) event.preventDefault?.()
       return
     }
     if (!this._active) return
-    if (event.code === 'Backspace') {
-      if (event.repeat) { event.preventDefault(); return }
-      if (this.back()) event.preventDefault()
+    if (code === 'Backspace') {
+      if (event.repeat || this.back()) event.preventDefault?.()
       return
     }
-    const step = ['ArrowDown','ArrowRight'].includes(event.code) ? 1 : ['ArrowUp','ArrowLeft'].includes(event.code) ? -1 : 0
-    if (event.code !== 'Enter' && !step) return
-    event.preventDefault()
+    const click = code === 'Enter' || code === ''
+    // A temple swipe can report horizontal keys before its final Up or Down.
+    if (!click && code !== 'ArrowUp' && code !== 'ArrowDown') return
+    event.preventDefault?.()
     if (event.repeat) return
-    if (event.code === 'Enter') return this.clickSelection('key')
-    if (this.data.voiceState || this._running) return
+    if (click) return this.clickSelection('key')
+    if (this.data.voiceState || (this._running && !(this._isHome && this._stage === 'home'))) return
+    const step = code === 'ArrowDown' ? 1 : -1
     if (this._options?.length) {
       const index = (this._focus + step + this._options.length) % this._options.length
       if (this._stage === 'home') return this.showHome(index)
