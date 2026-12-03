@@ -50,6 +50,7 @@ const errors = {
   workflow_mismatch: '工作流回包不完整，请检查对应分支。',
   workflow_timeout: '暂未收到工作流回复，请重试。',
   workflow_auth_required: '灵珠账号授权未通过，请检查 Rokid 账号的登录和授权状态。',
+  workflow_account_info_disabled: '请开发者在 AIUI Studio「权限依赖」中勾选「Rokid 账号信息」并保存。',
   workflow_not_visible: '当前账号无法访问这个灵珠智能体，请检查智能体的使用权限。',
   workflow_unpublished: '当前账号无法调用已发布版本，请核对灵珠智能体的发布状态。',
   workflow_unavailable: '当前宿主未提供灵珠调用接口，请检查眼镜和 Rokid AI App 版本。',

@@ -246,6 +246,17 @@ test('alternative host workflow output retains a valid response before an empty 
   }
 })
 
+test('a terminal Lingzhu error reports the missing developer setting and closes the stream', async () => {
+  const message = '开发者未在智能体中勾选Rokid账号信息'
+  const stream = { closed: false, close() { this.closed = true } }
+  const pending = invokeTool({ agent: { invokeAgentApi: () => stream } }, 'test', 'probe', {})
+  stream.onmessage({ type: 'end', data: JSON.stringify({
+    event: 'error', error_msg: null, answer: message, answer_stream: message, final_answer: message, tools: null,
+  }) })
+  await assert.rejects(pending, { message: 'workflow_account_info_disabled' })
+  assert.equal(stream.closed, true)
+})
+
 test('native SSE and SDK errors expose only known diagnostic categories', async t => {
   const logs = []
   t.mock.method(console, 'warn', line => logs.push(line))

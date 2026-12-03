@@ -19,6 +19,7 @@ const frameTypes = new Set(['data', 'inProgress', 'end', 'done', 'error'])
 
 function hostError(value, fallback) {
   const message = typeof value === 'string' ? value : value?.message || ''
+  if (/未在智能体中勾选\s*Rokid\s*账号信息/i.test(message)) return 'workflow_account_info_disabled'
   if (/未发布|未上架|not (yet )?published|unpublished/i.test(message)) return 'workflow_unpublished'
   if (/不可见|智能体不存在|agent not found|not visible/i.test(message)) return 'workflow_not_visible'
   if (/未授权|未登录|无权限|票据失效|unauthori[sz]ed|forbidden|permission denied/i.test(message)) return 'workflow_auth_required'
@@ -109,12 +110,17 @@ export function invokeTool(api, botId, op, payload, conversationId = newLocalId(
       let data
       try { data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data } catch {}
       const message = data?.message
+      if (event.type === 'error' || data?.event === 'error') {
+        const detail = [data?.error_msg, data?.final_answer, data?.answer, data?.answer_stream, message?.content]
+          .map(value => typeof value === 'string' ? value : value?.message).join('\n')
+        finish(null, hostError(detail, 'workflow_error'))
+        return
+      }
       if (message && (!data.step || data.step === 'content')) {
         if (typeof message.content === 'string') content += message.content
         else if (message.content) snapshot = message.content
         if (message.final_answer) snapshot = message.final_answer
       }
-      if (event.type === 'error') { finish(null, hostError(message?.content, 'workflow_error')); return }
       if (data && data.step !== 'thought') {
         const meta = message?.metadata
         for (const candidate of [data.output, data.data?.output, meta?.output, meta?.response_json, meta?.data]) {
