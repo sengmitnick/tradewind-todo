@@ -1,0 +1,2662 @@
+{
+  "nodes": [
+    {
+      "id": "100001",
+      "type": "1",
+      "meta": {
+        "position": {
+          "y": 240,
+          "x": 140
+        }
+      },
+      "data": {
+        "nodeMeta": {
+          "title": "开始",
+          "description": "工作流的起始节点，用于设定启动工作流需要的信息",
+          "icon": "https://basecloud.rokidcdn.com/basecloud/prod/KhlkHgtHDn.jpg"
+        },
+        "outputs": [
+          {
+            "name": "USER_INPUT",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "type": "string",
+            "assistType": 2,
+            "name": "USER_INPUT_IMAGE",
+            "required": false
+          },
+          {
+            "required": false,
+            "description": "本次请求绑定的会话，会自动写入消息、会从该会话读对话历史。",
+            "defaultValue": "Default",
+            "type": "string",
+            "name": "CONVERSATION_NAME"
+          }
+        ]
+      }
+    },
+    {
+      "id": "166352",
+      "type": "4",
+      "meta": {
+        "position": {
+          "x": 605,
+          "y": 240
+        }
+      },
+      "data": {
+        "nodeMeta": {
+          "title": "get_account_info",
+          "description": "获取账号基础信息",
+          "icon": "https://basecloud.rokidcdn.com/basecloud/prod/MG7sT89hLE.jpg",
+          "subTitle": "乐奇账号插件:get_account_info"
+        },
+        "outputs": [
+          {
+            "type": "string",
+            "name": "email",
+            "description": "邮箱"
+          },
+          {
+            "type": "string",
+            "name": "mobile",
+            "description": "手机号"
+          },
+          {
+            "type": "string",
+            "name": "accountId",
+            "description": "账号ID"
+          }
+        ],
+        "inputs": {
+          "inputParameters": [],
+          "settingOnError": {
+            "processType": 1,
+            "timeoutMs": 180000
+          },
+          "apiParam": [
+            {
+              "name": "apiID",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "7641427346032951296",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "apiName",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "乐奇账号插件",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "pluginID",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "7641426980075732992",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "pluginName",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "乐奇账号插件",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "pluginVersion",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "v1.0.3",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "tips",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "outDocLink",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            }
+          ],
+          "pluginFrom": 0
+        }
+      }
+    },
+    {
+      "id": "192051",
+      "type": "32",
+      "meta": {
+        "position": {
+          "x": 1070,
+          "y": 240
+        }
+      },
+      "data": {
+        "nodeMeta": {
+          "title": "变量聚合",
+          "description": "对多个分支的输出进行聚合处理",
+          "icon": "https://basecloud.rokidcdn.com/basecloud/prod/jfdzmiw3RE.jpg",
+          "subTitle": "变量聚合",
+          "mainColor": "#00B2B2"
+        },
+        "outputs": [
+          {
+            "type": "string",
+            "name": "agentId"
+          },
+          {
+            "name": "developerSk",
+            "type": "string"
+          }
+        ],
+        "inputs": {
+          "inputParameters": null,
+          "mergeGroups": [
+            {
+              "name": "agentId",
+              "variables": [
+                {
+                  "type": "string",
+                  "value": {
+                    "type": "literal",
+                    "content": "YOUR_AIUI_AGENT_ID",
+                    "rawMeta": {
+                      "type": 1
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "name": "developerSk",
+              "variables": [
+                {
+                  "type": "string",
+                  "value": {
+                    "type": "literal",
+                    "content": "YOUR_ROKID_DEVELOPER_SK",
+                    "rawMeta": {
+                      "type": 1
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "500100",
+      "type": "5",
+      "meta": {
+        "position": {
+          "x": 1500,
+          "y": 240
+        }
+      },
+      "data": {
+        "nodeMeta": {
+          "title": "校验账号与解析提醒操作",
+          "description": "编写代码，处理输入变量来生成返回值",
+          "icon": "https://basecloud.rokidcdn.com/basecloud/prod/HF9Xg_UMeY.jpg",
+          "subTitle": "代码",
+          "mainColor": "#00B2B2"
+        },
+        "outputs": [
+          {
+            "type": "string",
+            "name": "route"
+          },
+          {
+            "type": "string",
+            "name": "operationId"
+          },
+          {
+            "type": "string",
+            "name": "requestId"
+          },
+          {
+            "type": "string",
+            "name": "content"
+          },
+          {
+            "type": "string",
+            "name": "sendAt"
+          },
+          {
+            "type": "string",
+            "name": "accountId"
+          },
+          {
+            "type": "string",
+            "name": "cursor"
+          },
+          {
+            "type": "string",
+            "name": "status"
+          },
+          {
+            "type": "integer",
+            "name": "limit"
+          },
+          {
+            "type": "string",
+            "name": "id"
+          },
+          {
+            "type": "string",
+            "name": "reply"
+          }
+        ],
+        "inputs": {
+          "inputParameters": [
+            {
+              "name": "question",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "100001",
+                    "name": "USER_INPUT"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "accountId",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "name": "accountId",
+                    "source": "block-output",
+                    "blockID": "166352"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            }
+          ],
+          "settingOnError": {
+            "processType": 1,
+            "timeoutMs": 60000
+          },
+          "code": "\"\"\"Lingzhu code node. Bind question to USER_INPUT and accountId to get_account_info.\"\"\"\nimport json\nimport re\nfrom datetime import datetime\n\n\nFIELDS = {\n    'prepare': {'operationId'},\n    'schedule': {'requestId', 'content', 'sendAt'},\n    'list': {'limit', 'cursor', 'status'},\n    'cancel': {'id'},\n}\nSTATUSES = ('queued', 'sending', 'sent', 'opened', 'failed', 'uncertain', 'cancelled')\n\n\ndef text(value, maximum, error):\n    if (not isinstance(value, str) or not value.strip() or len(value) > maximum\n            or re.search(r'[\\x00-\\x1f\\x7f]', value)):\n        raise ValueError(error)\n    return value\n\n\ndef recipient(value):\n    if isinstance(value, str) and value.startswith('\"'):\n        try:\n            value = json.loads(value)\n        except ValueError:\n            raise ValueError('invalid_account_id')\n    value = text(value, 256, 'invalid_account_id')\n    if '\"' in value or value != value.strip():\n        raise ValueError('invalid_account_id')\n    return value\n\n\ndef instant(value):\n    if not isinstance(value, str) or not re.fullmatch(\n            r'\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?(?:Z|[+-]\\d{2}:\\d{2})', value):\n        raise ValueError('invalid_send_at')\n    try:\n        datetime.fromisoformat(value.replace('Z', '+00:00'))\n    except ValueError:\n        raise ValueError('invalid_send_at')\n    # Preserve the original timestamp even when retrying after it became due.\n    return value\n\n\ndef marked(body):\n    return 'TRADEWIND_RESULT\\n' + json.dumps(body, ensure_ascii=False, separators=(',', ':'))\n\n\nasync def main(args):\n    out = dict(route='error', operationId='', requestId='', content='', sendAt='',\n               accountId='', cursor='', status='', limit=50, id='', reply='')\n    try:\n        account = recipient(args.params.get('accountId'))\n        question = args.params.get('question')\n        if question == '查询':\n            return dict(out, route='probe', reply=marked({'protocol': 'tradewind-reminders-v1'}))\n        if not isinstance(question, str):\n            raise ValueError('invalid_workflow_input')\n        try:\n            command = json.loads(question)\n        except (ValueError, RecursionError):\n            raise ValueError('invalid_workflow_input')\n        if not isinstance(command, dict):\n            raise ValueError('invalid_workflow_input')\n        op = command.get('op')\n        if not isinstance(op, str) or op not in FIELDS:\n            raise ValueError('unknown_operation')\n        if command.keys() - FIELDS[op] - {'op', 'accountId'}:\n            raise ValueError('invalid_workflow_input')\n        if 'accountId' in command and recipient(command['accountId']) != account:\n            raise ValueError('account_mismatch')\n        out['accountId'] = account\n        if op == 'prepare':\n            out['operationId'] = text(command.get('operationId'), 128, 'invalid_input')\n        elif op == 'schedule':\n            out['requestId'] = text(command.get('requestId'), 256, 'invalid_request_id')\n            content = command.get('content')\n            if (not isinstance(content, str) or not content.strip() or len(content) > 256\n                    or re.search(r'[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]', content)):\n                raise ValueError('invalid_content')\n            out['content'] = content\n            out['sendAt'] = instant(command.get('sendAt'))\n        elif op == 'list':\n            limit = command.get('limit', 50)\n            if type(limit) is not int or not 1 <= limit <= 100:\n                raise ValueError('invalid_limit')\n            out['limit'] = limit\n            if 'status' in command:\n                if command['status'] not in STATUSES:\n                    raise ValueError('invalid_status')\n                out['status'] = command['status']\n            if 'cursor' in command:\n                out['cursor'] = text(command['cursor'], 2200, 'invalid_cursor')\n                op = 'listPage'\n        else:\n            out['id'] = text(command.get('id'), 256, 'invalid_input')\n        out['route'] = op\n    except ValueError as error:\n        out['reply'] = marked({'error': str(error)})\n    return out\n",
+          "language": 3
+        }
+      }
+    },
+    {
+      "id": "500110",
+      "type": "8",
+      "meta": {
+        "position": {
+          "y": 240,
+          "x": 1950
+        }
+      },
+      "data": {
+        "nodeMeta": {
+          "title": "选择提醒操作",
+          "description": "连接多个下游分支，若设定的条件成立则仅运行对应的分支，若均不成立则只运行“否则”分支",
+          "icon": "https://basecloud.rokidcdn.com/basecloud/prod/hPa9SOwvNO.jpg",
+          "subTitle": "选择器",
+          "mainColor": "#00B2B2"
+        },
+        "inputs": {
+          "inputParameters": null,
+          "branches": [
+            {
+              "condition": {
+                "logic": 2,
+                "conditions": [
+                  {
+                    "operator": 1,
+                    "left": {
+                      "input": {
+                        "type": "string",
+                        "value": {
+                          "type": "ref",
+                          "content": {
+                            "source": "block-output",
+                            "blockID": "500100",
+                            "name": "route"
+                          },
+                          "rawMeta": {
+                            "type": 1
+                          }
+                        }
+                      }
+                    },
+                    "right": {
+                      "input": {
+                        "type": "string",
+                        "value": {
+                          "type": "literal",
+                          "content": "prepare",
+                          "rawMeta": {
+                            "type": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "condition": {
+                "logic": 2,
+                "conditions": [
+                  {
+                    "operator": 1,
+                    "left": {
+                      "input": {
+                        "type": "string",
+                        "value": {
+                          "type": "ref",
+                          "content": {
+                            "name": "route",
+                            "source": "block-output",
+                            "blockID": "500100"
+                          },
+                          "rawMeta": {
+                            "type": 1
+                          }
+                        }
+                      }
+                    },
+                    "right": {
+                      "input": {
+                        "type": "string",
+                        "value": {
+                          "type": "literal",
+                          "content": "schedule",
+                          "rawMeta": {
+                            "type": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "condition": {
+                "logic": 2,
+                "conditions": [
+                  {
+                    "operator": 1,
+                    "left": {
+                      "input": {
+                        "type": "string",
+                        "value": {
+                          "type": "ref",
+                          "content": {
+                            "source": "block-output",
+                            "blockID": "500100",
+                            "name": "route"
+                          },
+                          "rawMeta": {
+                            "type": 1
+                          }
+                        }
+                      }
+                    },
+                    "right": {
+                      "input": {
+                        "type": "string",
+                        "value": {
+                          "type": "literal",
+                          "content": "list",
+                          "rawMeta": {
+                            "type": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "condition": {
+                "logic": 2,
+                "conditions": [
+                  {
+                    "operator": 1,
+                    "left": {
+                      "input": {
+                        "type": "string",
+                        "value": {
+                          "type": "ref",
+                          "content": {
+                            "source": "block-output",
+                            "blockID": "500100",
+                            "name": "route"
+                          },
+                          "rawMeta": {
+                            "type": 1
+                          }
+                        }
+                      }
+                    },
+                    "right": {
+                      "input": {
+                        "type": "string",
+                        "value": {
+                          "type": "literal",
+                          "content": "listPage",
+                          "rawMeta": {
+                            "type": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "condition": {
+                "logic": 2,
+                "conditions": [
+                  {
+                    "operator": 1,
+                    "left": {
+                      "input": {
+                        "type": "string",
+                        "value": {
+                          "type": "ref",
+                          "content": {
+                            "source": "block-output",
+                            "blockID": "500100",
+                            "name": "route"
+                          },
+                          "rawMeta": {
+                            "type": 1
+                          }
+                        }
+                      }
+                    },
+                    "right": {
+                      "input": {
+                        "type": "string",
+                        "value": {
+                          "type": "literal",
+                          "content": "cancel",
+                          "rawMeta": {
+                            "type": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "500120",
+      "type": "4",
+      "meta": {
+        "position": {
+          "y": -620,
+          "x": 2350
+        }
+      },
+      "data": {
+        "nodeMeta": {
+          "title": "prepareReminder",
+          "description": "为 Rokid 眼镜预约即时或定时提醒，按智能体、收件账号和投递状态查询通知，取消选中的待发送提醒。",
+          "icon": "https://basecloud.rokidcdn.com/basecloud/prod/coze/plugin_default_icon.png",
+          "subTitle": "信风推送:prepareReminder"
+        },
+        "outputs": [
+          {
+            "type": "string",
+            "name": "requestId",
+            "required": true,
+            "description": "将此值原样传给 scheduleReminder。"
+          }
+        ],
+        "inputs": {
+          "inputParameters": [
+            {
+              "name": "agentId",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "192051",
+                    "name": "agentId"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "operationId",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "blockID": "500100",
+                    "name": "operationId",
+                    "source": "block-output"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            }
+          ],
+          "settingOnError": {
+            "processType": 1,
+            "timeoutMs": 180000
+          },
+          "apiParam": [
+            {
+              "name": "apiID",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "7714204975215149056",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "apiName",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "信风推送",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "pluginID",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "7714184755045990400",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "pluginName",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "信风推送",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "pluginVersion",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "v2.3.1",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "tips",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "outDocLink",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            }
+          ],
+          "pluginFrom": 0
+        }
+      }
+    },
+    {
+      "id": "500140",
+      "type": "5",
+      "meta": {
+        "position": {
+          "x": 2800,
+          "y": -620
+        }
+      },
+      "data": {
+        "nodeMeta": {
+          "title": "返回请求编号",
+          "description": "编写代码，处理输入变量来生成返回值",
+          "icon": "https://basecloud.rokidcdn.com/basecloud/prod/HF9Xg_UMeY.jpg",
+          "subTitle": "代码",
+          "mainColor": "#00B2B2"
+        },
+        "outputs": [
+          {
+            "type": "string",
+            "name": "reply"
+          }
+        ],
+        "inputs": {
+          "inputParameters": [
+            {
+              "name": "op",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "prepare",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "requestId",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "blockID": "500120",
+                    "name": "requestId",
+                    "source": "block-output"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            }
+          ],
+          "settingOnError": {
+            "processType": 1,
+            "timeoutMs": 60000
+          },
+          "code": "\"\"\"Lingzhu code node. Bind op to a branch constant and the remaining inputs to named outputs.\"\"\"\nimport json\nimport re\n\n\nSTATUSES = ('queued', 'sending', 'sent', 'opened', 'failed', 'uncertain', 'cancelled')\nERRORS = {\n    'invalid_input', 'invalid_request_id', 'request_id_required', 'idempotency_conflict',\n    'invalid_account_id', 'invalid_send_at', 'invalid_content', 'monthly_quota_exceeded',\n    'cannot_cancel', 'reminder_not_found', 'invalid_cursor', 'invalid_status',\n    'invalid_limit', 'subscription_revoked',\n}\n\n\ndef reply(body):\n    return {'reply': 'TRADEWIND_RESULT\\n' + json.dumps(body, ensure_ascii=False, separators=(',', ':'))}\n\n\ndef required(params, key):\n    value = params.get(key)\n    if not isinstance(value, str) or not value.strip():\n        raise ValueError('workflow_mismatch')\n    return value\n\n\ndef recipient(account):\n    if account.startswith('\"'):\n        account = json.loads(account)\n    if not isinstance(account, str) or not account or account != account.strip() or re.search(r'[\"\\x00-\\x1f\\x7f]', account):\n        raise ValueError('workflow_mismatch')\n    return account\n\n\nasync def main(args):\n    p = args.params\n    try:\n        if p.get('error'):\n            error = p['error']\n            return reply({'error': error if isinstance(error, str) and error in ERRORS else 'workflow_error'})\n        op = p.get('op')\n        if op == 'prepare':\n            return reply({'requestId': required(p, 'requestId')})\n        if op in ('list', 'listPage'):\n            account = recipient(required(p, 'currentAccountId'))\n            items = p.get('items')\n            if isinstance(items, str):\n                items = json.loads(items)\n            cursor = p.get('nextCursor')\n            if not isinstance(items, list) or not isinstance(cursor, str):\n                raise ValueError('workflow_mismatch')\n            rows = []\n            for row in items:\n                # Lingzhu passes some list<object> outputs to Python as a list of JSON strings.\n                if isinstance(row, str):\n                    row = json.loads(row)\n                if not isinstance(row, dict):\n                    raise ValueError('workflow_mismatch')\n                if recipient(required(row, 'accountId')) != account:\n                    return reply({'error': 'account_mismatch'})\n                if row.get('status') not in STATUSES or type(row.get('canCancel')) is not bool:\n                    raise ValueError('workflow_mismatch')\n                clean = {k: required(row, k) for k in ('id', 'requestId', 'agentId', 'content', 'status', 'createdAt', 'sendAt')}\n                rows.append(dict(clean, accountId=account, canCancel=row['canCancel']))\n            return reply({'items': rows, 'nextCursor': cursor})\n        if op == 'schedule':\n            result = {k: required(p, k) for k in ('requestId', 'id', 'status', 'sendAt')}\n            if result['requestId'] == required(p, 'expectedRequestId') and result['status'] in STATUSES:\n                return reply(result)\n        if op == 'cancel':\n            result = {k: required(p, k) for k in ('id', 'status', 'sendAt')}\n            if result['id'] == required(p, 'expectedId') and result['status'] == 'cancelled':\n                return reply(result)\n    except (ValueError, RecursionError):\n        pass\n    return reply({'error': 'workflow_mismatch'})\n",
+          "language": 3
+        }
+      }
+    },
+    {
+      "id": "500121",
+      "type": "4",
+      "meta": {
+        "position": {
+          "y": -190,
+          "x": 2350
+        }
+      },
+      "data": {
+        "nodeMeta": {
+          "title": "scheduleReminder",
+          "description": "为 Rokid 眼镜预约即时或定时提醒，按智能体、收件账号和投递状态查询通知，取消选中的待发送提醒。",
+          "icon": "https://basecloud.rokidcdn.com/basecloud/prod/coze/plugin_default_icon.png",
+          "subTitle": "信风推送:scheduleReminder"
+        },
+        "outputs": [
+          {
+            "type": "string",
+            "name": "id",
+            "required": true,
+            "description": "提醒记录 ID。"
+          },
+          {
+            "required": true,
+            "description": "队列记录的发送时间，采用含时区的 ISO 8601 字符串。",
+            "type": "string",
+            "name": "sendAt"
+          },
+          {
+            "type": "string",
+            "name": "status",
+            "required": true,
+            "description": "投递状态，新建时为 queued。"
+          },
+          {
+            "type": "string",
+            "name": "requestId",
+            "required": true,
+            "description": "prepareReminder 签发的请求 ID。"
+          }
+        ],
+        "inputs": {
+          "inputParameters": [
+            {
+              "name": "accountId",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500100",
+                    "name": "accountId"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "agentId",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "192051",
+                    "name": "agentId"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "content",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "name": "content",
+                    "source": "block-output",
+                    "blockID": "500100"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "developerSk",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "192051",
+                    "name": "developerSk"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "requestId",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500100",
+                    "name": "requestId"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "sendAt",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "name": "sendAt",
+                    "source": "block-output",
+                    "blockID": "500100"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            }
+          ],
+          "settingOnError": {
+            "processType": 1,
+            "timeoutMs": 180000
+          },
+          "apiParam": [
+            {
+              "name": "apiID",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "7714204975202566144",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "apiName",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "信风推送",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "pluginID",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "7714184755045990400",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "pluginName",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "信风推送",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "pluginVersion",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "v2.3.1",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "tips",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "outDocLink",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            }
+          ],
+          "pluginFrom": 0
+        }
+      }
+    },
+    {
+      "id": "500141",
+      "type": "5",
+      "meta": {
+        "position": {
+          "x": 2800,
+          "y": -190
+        }
+      },
+      "data": {
+        "nodeMeta": {
+          "title": "返回预约结果",
+          "description": "编写代码，处理输入变量来生成返回值",
+          "icon": "https://basecloud.rokidcdn.com/basecloud/prod/HF9Xg_UMeY.jpg",
+          "subTitle": "代码",
+          "mainColor": "#00B2B2"
+        },
+        "outputs": [
+          {
+            "type": "string",
+            "name": "reply"
+          }
+        ],
+        "inputs": {
+          "inputParameters": [
+            {
+              "name": "op",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "schedule",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "id",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500121",
+                    "name": "id"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "sendAt",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500121",
+                    "name": "sendAt"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "status",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500121",
+                    "name": "status"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "requestId",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500121",
+                    "name": "requestId"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "expectedRequestId",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500100",
+                    "name": "requestId"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            }
+          ],
+          "settingOnError": {
+            "processType": 1,
+            "timeoutMs": 60000
+          },
+          "code": "\"\"\"Lingzhu code node. Bind op to a branch constant and the remaining inputs to named outputs.\"\"\"\nimport json\nimport re\n\n\nSTATUSES = ('queued', 'sending', 'sent', 'opened', 'failed', 'uncertain', 'cancelled')\nERRORS = {\n    'invalid_input', 'invalid_request_id', 'request_id_required', 'idempotency_conflict',\n    'invalid_account_id', 'invalid_send_at', 'invalid_content', 'monthly_quota_exceeded',\n    'cannot_cancel', 'reminder_not_found', 'invalid_cursor', 'invalid_status',\n    'invalid_limit', 'subscription_revoked',\n}\n\n\ndef reply(body):\n    return {'reply': 'TRADEWIND_RESULT\\n' + json.dumps(body, ensure_ascii=False, separators=(',', ':'))}\n\n\ndef required(params, key):\n    value = params.get(key)\n    if not isinstance(value, str) or not value.strip():\n        raise ValueError('workflow_mismatch')\n    return value\n\n\ndef recipient(account):\n    if account.startswith('\"'):\n        account = json.loads(account)\n    if not isinstance(account, str) or not account or account != account.strip() or re.search(r'[\"\\x00-\\x1f\\x7f]', account):\n        raise ValueError('workflow_mismatch')\n    return account\n\n\nasync def main(args):\n    p = args.params\n    try:\n        if p.get('error'):\n            error = p['error']\n            return reply({'error': error if isinstance(error, str) and error in ERRORS else 'workflow_error'})\n        op = p.get('op')\n        if op == 'prepare':\n            return reply({'requestId': required(p, 'requestId')})\n        if op in ('list', 'listPage'):\n            account = recipient(required(p, 'currentAccountId'))\n            items = p.get('items')\n            if isinstance(items, str):\n                items = json.loads(items)\n            cursor = p.get('nextCursor')\n            if not isinstance(items, list) or not isinstance(cursor, str):\n                raise ValueError('workflow_mismatch')\n            rows = []\n            for row in items:\n                # Lingzhu passes some list<object> outputs to Python as a list of JSON strings.\n                if isinstance(row, str):\n                    row = json.loads(row)\n                if not isinstance(row, dict):\n                    raise ValueError('workflow_mismatch')\n                if recipient(required(row, 'accountId')) != account:\n                    return reply({'error': 'account_mismatch'})\n                if row.get('status') not in STATUSES or type(row.get('canCancel')) is not bool:\n                    raise ValueError('workflow_mismatch')\n                clean = {k: required(row, k) for k in ('id', 'requestId', 'agentId', 'content', 'status', 'createdAt', 'sendAt')}\n                rows.append(dict(clean, accountId=account, canCancel=row['canCancel']))\n            return reply({'items': rows, 'nextCursor': cursor})\n        if op == 'schedule':\n            result = {k: required(p, k) for k in ('requestId', 'id', 'status', 'sendAt')}\n            if result['requestId'] == required(p, 'expectedRequestId') and result['status'] in STATUSES:\n                return reply(result)\n        if op == 'cancel':\n            result = {k: required(p, k) for k in ('id', 'status', 'sendAt')}\n            if result['id'] == required(p, 'expectedId') and result['status'] == 'cancelled':\n                return reply(result)\n    except (ValueError, RecursionError):\n        pass\n    return reply({'error': 'workflow_mismatch'})\n",
+          "language": 3
+        }
+      }
+    },
+    {
+      "id": "500122",
+      "type": "4",
+      "meta": {
+        "position": {
+          "x": 2350,
+          "y": 240
+        }
+      },
+      "data": {
+        "nodeMeta": {
+          "title": "listReminders",
+          "description": "为 Rokid 眼镜预约即时或定时提醒，按智能体、收件账号和投递状态查询通知，取消选中的待发送提醒。",
+          "icon": "https://basecloud.rokidcdn.com/basecloud/prod/coze/plugin_default_icon.png",
+          "subTitle": "信风推送:listReminders"
+        },
+        "outputs": [
+          {
+            "type": "string",
+            "name": "nextCursor",
+            "required": true,
+            "description": "下一页游标。空字符串表示已到最后一页。"
+          },
+          {
+            "type": "list",
+            "name": "items",
+            "schema": {
+              "schema": [
+                {
+                  "required": true,
+                  "description": "通知记录 ID。",
+                  "type": "string",
+                  "name": "id"
+                },
+                {
+                  "type": "string",
+                  "name": "sendAt",
+                  "required": true,
+                  "description": "计划发送时间，ISO 8601 字符串。"
+                },
+                {
+                  "type": "string",
+                  "name": "status",
+                  "required": true,
+                  "description": "当前投递状态，例如 queued 表示已入队，sent 表示平台已接受投递。"
+                },
+                {
+                  "type": "string",
+                  "name": "agentId",
+                  "required": true,
+                  "description": "通知所属的 AIUI 智能体 ID。"
+                },
+                {
+                  "type": "string",
+                  "name": "content",
+                  "required": true,
+                  "description": "通知文案。"
+                },
+                {
+                  "type": "string",
+                  "name": "accountId",
+                  "required": true,
+                  "description": "收件人的 Rokid 账号 ID。"
+                },
+                {
+                  "type": "string",
+                  "name": "createdAt",
+                  "required": true,
+                  "description": "创建时间，ISO 8601 字符串。"
+                },
+                {
+                  "name": "canCancel",
+                  "required": true,
+                  "description": "当前能否取消这条通知。为 true 时可选择这条通知并按 id 取消。",
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "name": "requestId",
+                  "required": true,
+                  "description": "创建这条通知时使用的请求 ID。"
+                }
+              ],
+              "type": "object"
+            },
+            "required": true,
+            "description": "通知记录，按创建时间倒序排列。"
+          }
+        ],
+        "inputs": {
+          "inputParameters": [
+            {
+              "name": "agentId",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "192051",
+                    "name": "agentId"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "developerSk",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "blockID": "192051",
+                    "name": "developerSk",
+                    "source": "block-output"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "accountId",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500100",
+                    "name": "accountId"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "limit",
+              "input": {
+                "type": "integer",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500100",
+                    "name": "limit"
+                  },
+                  "rawMeta": {
+                    "type": 2
+                  }
+                }
+              }
+            },
+            {
+              "name": "status",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500100",
+                    "name": "status"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            }
+          ],
+          "settingOnError": {
+            "processType": 1,
+            "timeoutMs": 180000
+          },
+          "apiParam": [
+            {
+              "name": "apiID",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "7714209086073470976",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "apiName",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "信风推送",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "pluginID",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "7714184755045990400",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "pluginName",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "信风推送",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "pluginVersion",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "v2.3.1",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "tips",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "outDocLink",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            }
+          ],
+          "pluginFrom": 0
+        }
+      }
+    },
+    {
+      "id": "500142",
+      "type": "5",
+      "meta": {
+        "position": {
+          "x": 2800,
+          "y": 240
+        }
+      },
+      "data": {
+        "nodeMeta": {
+          "title": "返回当前账号的提醒",
+          "description": "编写代码，处理输入变量来生成返回值",
+          "icon": "https://basecloud.rokidcdn.com/basecloud/prod/HF9Xg_UMeY.jpg",
+          "subTitle": "代码",
+          "mainColor": "#00B2B2"
+        },
+        "outputs": [
+          {
+            "name": "reply",
+            "type": "string"
+          }
+        ],
+        "inputs": {
+          "inputParameters": [
+            {
+              "name": "op",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "list",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "nextCursor",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "name": "nextCursor",
+                    "source": "block-output",
+                    "blockID": "500122"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "items",
+              "input": {
+                "type": "list",
+                "schema": {
+                  "schema": [
+                    {
+                      "type": "string",
+                      "name": "id",
+                      "required": true,
+                      "description": "通知记录 ID。"
+                    },
+                    {
+                      "type": "string",
+                      "name": "sendAt",
+                      "required": true,
+                      "description": "计划发送时间，ISO 8601 字符串。"
+                    },
+                    {
+                      "description": "当前投递状态，例如 queued 表示已入队，sent 表示平台已接受投递。",
+                      "type": "string",
+                      "name": "status",
+                      "required": true
+                    },
+                    {
+                      "type": "string",
+                      "name": "agentId",
+                      "required": true,
+                      "description": "通知所属的 AIUI 智能体 ID。"
+                    },
+                    {
+                      "type": "string",
+                      "name": "content",
+                      "required": true,
+                      "description": "通知文案。"
+                    },
+                    {
+                      "description": "收件人的 Rokid 账号 ID。",
+                      "type": "string",
+                      "name": "accountId",
+                      "required": true
+                    },
+                    {
+                      "type": "string",
+                      "name": "createdAt",
+                      "required": true,
+                      "description": "创建时间，ISO 8601 字符串。"
+                    },
+                    {
+                      "description": "当前能否取消这条通知。为 true 时可选择这条通知并按 id 取消。",
+                      "type": "boolean",
+                      "name": "canCancel",
+                      "required": true
+                    },
+                    {
+                      "description": "创建这条通知时使用的请求 ID。",
+                      "type": "string",
+                      "name": "requestId",
+                      "required": true
+                    }
+                  ],
+                  "type": "string"
+                },
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500122",
+                    "name": "items"
+                  },
+                  "rawMeta": {
+                    "type": 99
+                  }
+                }
+              }
+            },
+            {
+              "name": "currentAccountId",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500100",
+                    "name": "accountId"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            }
+          ],
+          "settingOnError": {
+            "processType": 1,
+            "timeoutMs": 60000
+          },
+          "code": "\"\"\"Lingzhu code node. Bind op to a branch constant and the remaining inputs to named outputs.\"\"\"\nimport json\nimport re\n\n\nSTATUSES = ('queued', 'sending', 'sent', 'opened', 'failed', 'uncertain', 'cancelled')\nERRORS = {\n    'invalid_input', 'invalid_request_id', 'request_id_required', 'idempotency_conflict',\n    'invalid_account_id', 'invalid_send_at', 'invalid_content', 'monthly_quota_exceeded',\n    'cannot_cancel', 'reminder_not_found', 'invalid_cursor', 'invalid_status',\n    'invalid_limit', 'subscription_revoked',\n}\n\n\ndef reply(body):\n    return {'reply': 'TRADEWIND_RESULT\\n' + json.dumps(body, ensure_ascii=False, separators=(',', ':'))}\n\n\ndef required(params, key):\n    value = params.get(key)\n    if not isinstance(value, str) or not value.strip():\n        raise ValueError('workflow_mismatch')\n    return value\n\n\ndef recipient(account):\n    if account.startswith('\"'):\n        account = json.loads(account)\n    if not isinstance(account, str) or not account or account != account.strip() or re.search(r'[\"\\x00-\\x1f\\x7f]', account):\n        raise ValueError('workflow_mismatch')\n    return account\n\n\nasync def main(args):\n    p = args.params\n    try:\n        if p.get('error'):\n            error = p['error']\n            return reply({'error': error if isinstance(error, str) and error in ERRORS else 'workflow_error'})\n        op = p.get('op')\n        if op == 'prepare':\n            return reply({'requestId': required(p, 'requestId')})\n        if op in ('list', 'listPage'):\n            account = recipient(required(p, 'currentAccountId'))\n            items = p.get('items')\n            if isinstance(items, str):\n                items = json.loads(items)\n            cursor = p.get('nextCursor')\n            if not isinstance(items, list) or not isinstance(cursor, str):\n                raise ValueError('workflow_mismatch')\n            rows = []\n            for row in items:\n                # Lingzhu passes some list<object> outputs to Python as a list of JSON strings.\n                if isinstance(row, str):\n                    row = json.loads(row)\n                if not isinstance(row, dict):\n                    raise ValueError('workflow_mismatch')\n                if recipient(required(row, 'accountId')) != account:\n                    return reply({'error': 'account_mismatch'})\n                if row.get('status') not in STATUSES or type(row.get('canCancel')) is not bool:\n                    raise ValueError('workflow_mismatch')\n                clean = {k: required(row, k) for k in ('id', 'requestId', 'agentId', 'content', 'status', 'createdAt', 'sendAt')}\n                rows.append(dict(clean, accountId=account, canCancel=row['canCancel']))\n            return reply({'items': rows, 'nextCursor': cursor})\n        if op == 'schedule':\n            result = {k: required(p, k) for k in ('requestId', 'id', 'status', 'sendAt')}\n            if result['requestId'] == required(p, 'expectedRequestId') and result['status'] in STATUSES:\n                return reply(result)\n        if op == 'cancel':\n            result = {k: required(p, k) for k in ('id', 'status', 'sendAt')}\n            if result['id'] == required(p, 'expectedId') and result['status'] == 'cancelled':\n                return reply(result)\n    except (ValueError, RecursionError):\n        pass\n    return reply({'error': 'workflow_mismatch'})\n",
+          "language": 3
+        }
+      }
+    },
+    {
+      "id": "500123",
+      "type": "4",
+      "meta": {
+        "position": {
+          "y": 670,
+          "x": 2350
+        }
+      },
+      "data": {
+        "nodeMeta": {
+          "title": "listReminders（续页）",
+          "description": "为 Rokid 眼镜预约即时或定时提醒，按智能体、收件账号和投递状态查询通知，取消选中的待发送提醒。",
+          "icon": "https://basecloud.rokidcdn.com/basecloud/prod/coze/plugin_default_icon.png",
+          "subTitle": "信风推送:listReminders"
+        },
+        "outputs": [
+          {
+            "type": "string",
+            "name": "nextCursor",
+            "required": true,
+            "description": "下一页游标。空字符串表示已到最后一页。"
+          },
+          {
+            "type": "list",
+            "name": "items",
+            "schema": {
+              "type": "object",
+              "schema": [
+                {
+                  "type": "string",
+                  "name": "id",
+                  "required": true,
+                  "description": "通知记录 ID。"
+                },
+                {
+                  "description": "计划发送时间，ISO 8601 字符串。",
+                  "type": "string",
+                  "name": "sendAt",
+                  "required": true
+                },
+                {
+                  "description": "当前投递状态，例如 queued 表示已入队，sent 表示平台已接受投递。",
+                  "type": "string",
+                  "name": "status",
+                  "required": true
+                },
+                {
+                  "description": "通知所属的 AIUI 智能体 ID。",
+                  "type": "string",
+                  "name": "agentId",
+                  "required": true
+                },
+                {
+                  "name": "content",
+                  "required": true,
+                  "description": "通知文案。",
+                  "type": "string"
+                },
+                {
+                  "required": true,
+                  "description": "收件人的 Rokid 账号 ID。",
+                  "type": "string",
+                  "name": "accountId"
+                },
+                {
+                  "type": "string",
+                  "name": "createdAt",
+                  "required": true,
+                  "description": "创建时间，ISO 8601 字符串。"
+                },
+                {
+                  "type": "boolean",
+                  "name": "canCancel",
+                  "required": true,
+                  "description": "当前能否取消这条通知。为 true 时可选择这条通知并按 id 取消。"
+                },
+                {
+                  "required": true,
+                  "description": "创建这条通知时使用的请求 ID。",
+                  "type": "string",
+                  "name": "requestId"
+                }
+              ]
+            },
+            "required": true,
+            "description": "通知记录，按创建时间倒序排列。"
+          }
+        ],
+        "inputs": {
+          "inputParameters": [
+            {
+              "name": "agentId",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "192051",
+                    "name": "agentId"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "developerSk",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "192051",
+                    "name": "developerSk"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "accountId",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "name": "accountId",
+                    "source": "block-output",
+                    "blockID": "500100"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "cursor",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500100",
+                    "name": "cursor"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "limit",
+              "input": {
+                "type": "integer",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500100",
+                    "name": "limit"
+                  },
+                  "rawMeta": {
+                    "type": 2
+                  }
+                }
+              }
+            },
+            {
+              "name": "status",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500100",
+                    "name": "status"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            }
+          ],
+          "settingOnError": {
+            "processType": 1,
+            "timeoutMs": 180000
+          },
+          "apiParam": [
+            {
+              "name": "apiID",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "7714209086073470976",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "apiName",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "信风推送",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "pluginID",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "7714184755045990400",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "pluginName",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "信风推送",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "pluginVersion",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "v2.3.1",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "tips",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "outDocLink",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            }
+          ],
+          "pluginFrom": 0
+        }
+      }
+    },
+    {
+      "id": "500143",
+      "type": "5",
+      "meta": {
+        "position": {
+          "x": 2800,
+          "y": 670
+        }
+      },
+      "data": {
+        "nodeMeta": {
+          "title": "返回下一页提醒",
+          "description": "编写代码，处理输入变量来生成返回值",
+          "icon": "https://basecloud.rokidcdn.com/basecloud/prod/HF9Xg_UMeY.jpg",
+          "subTitle": "代码",
+          "mainColor": "#00B2B2"
+        },
+        "outputs": [
+          {
+            "type": "string",
+            "name": "reply"
+          }
+        ],
+        "inputs": {
+          "inputParameters": [
+            {
+              "name": "op",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "listPage",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "nextCursor",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "blockID": "500123",
+                    "name": "nextCursor",
+                    "source": "block-output"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "items",
+              "input": {
+                "type": "list",
+                "schema": {
+                  "type": "string",
+                  "schema": [
+                    {
+                      "type": "string",
+                      "name": "id",
+                      "required": true,
+                      "description": "通知记录 ID。"
+                    },
+                    {
+                      "description": "计划发送时间，ISO 8601 字符串。",
+                      "type": "string",
+                      "name": "sendAt",
+                      "required": true
+                    },
+                    {
+                      "type": "string",
+                      "name": "status",
+                      "required": true,
+                      "description": "当前投递状态，例如 queued 表示已入队，sent 表示平台已接受投递。"
+                    },
+                    {
+                      "name": "agentId",
+                      "required": true,
+                      "description": "通知所属的 AIUI 智能体 ID。",
+                      "type": "string"
+                    },
+                    {
+                      "description": "通知文案。",
+                      "type": "string",
+                      "name": "content",
+                      "required": true
+                    },
+                    {
+                      "description": "收件人的 Rokid 账号 ID。",
+                      "type": "string",
+                      "name": "accountId",
+                      "required": true
+                    },
+                    {
+                      "description": "创建时间，ISO 8601 字符串。",
+                      "type": "string",
+                      "name": "createdAt",
+                      "required": true
+                    },
+                    {
+                      "name": "canCancel",
+                      "required": true,
+                      "description": "当前能否取消这条通知。为 true 时可选择这条通知并按 id 取消。",
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "string",
+                      "name": "requestId",
+                      "required": true,
+                      "description": "创建这条通知时使用的请求 ID。"
+                    }
+                  ]
+                },
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500123",
+                    "name": "items"
+                  },
+                  "rawMeta": {
+                    "type": 99
+                  }
+                }
+              }
+            },
+            {
+              "name": "currentAccountId",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500100",
+                    "name": "accountId"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            }
+          ],
+          "settingOnError": {
+            "processType": 1,
+            "timeoutMs": 60000
+          },
+          "code": "\"\"\"Lingzhu code node. Bind op to a branch constant and the remaining inputs to named outputs.\"\"\"\nimport json\nimport re\n\n\nSTATUSES = ('queued', 'sending', 'sent', 'opened', 'failed', 'uncertain', 'cancelled')\nERRORS = {\n    'invalid_input', 'invalid_request_id', 'request_id_required', 'idempotency_conflict',\n    'invalid_account_id', 'invalid_send_at', 'invalid_content', 'monthly_quota_exceeded',\n    'cannot_cancel', 'reminder_not_found', 'invalid_cursor', 'invalid_status',\n    'invalid_limit', 'subscription_revoked',\n}\n\n\ndef reply(body):\n    return {'reply': 'TRADEWIND_RESULT\\n' + json.dumps(body, ensure_ascii=False, separators=(',', ':'))}\n\n\ndef required(params, key):\n    value = params.get(key)\n    if not isinstance(value, str) or not value.strip():\n        raise ValueError('workflow_mismatch')\n    return value\n\n\ndef recipient(account):\n    if account.startswith('\"'):\n        account = json.loads(account)\n    if not isinstance(account, str) or not account or account != account.strip() or re.search(r'[\"\\x00-\\x1f\\x7f]', account):\n        raise ValueError('workflow_mismatch')\n    return account\n\n\nasync def main(args):\n    p = args.params\n    try:\n        if p.get('error'):\n            error = p['error']\n            return reply({'error': error if isinstance(error, str) and error in ERRORS else 'workflow_error'})\n        op = p.get('op')\n        if op == 'prepare':\n            return reply({'requestId': required(p, 'requestId')})\n        if op in ('list', 'listPage'):\n            account = recipient(required(p, 'currentAccountId'))\n            items = p.get('items')\n            if isinstance(items, str):\n                items = json.loads(items)\n            cursor = p.get('nextCursor')\n            if not isinstance(items, list) or not isinstance(cursor, str):\n                raise ValueError('workflow_mismatch')\n            rows = []\n            for row in items:\n                # Lingzhu passes some list<object> outputs to Python as a list of JSON strings.\n                if isinstance(row, str):\n                    row = json.loads(row)\n                if not isinstance(row, dict):\n                    raise ValueError('workflow_mismatch')\n                if recipient(required(row, 'accountId')) != account:\n                    return reply({'error': 'account_mismatch'})\n                if row.get('status') not in STATUSES or type(row.get('canCancel')) is not bool:\n                    raise ValueError('workflow_mismatch')\n                clean = {k: required(row, k) for k in ('id', 'requestId', 'agentId', 'content', 'status', 'createdAt', 'sendAt')}\n                rows.append(dict(clean, accountId=account, canCancel=row['canCancel']))\n            return reply({'items': rows, 'nextCursor': cursor})\n        if op == 'schedule':\n            result = {k: required(p, k) for k in ('requestId', 'id', 'status', 'sendAt')}\n            if result['requestId'] == required(p, 'expectedRequestId') and result['status'] in STATUSES:\n                return reply(result)\n        if op == 'cancel':\n            result = {k: required(p, k) for k in ('id', 'status', 'sendAt')}\n            if result['id'] == required(p, 'expectedId') and result['status'] == 'cancelled':\n                return reply(result)\n    except (ValueError, RecursionError):\n        pass\n    return reply({'error': 'workflow_mismatch'})\n",
+          "language": 3
+        }
+      }
+    },
+    {
+      "id": "500124",
+      "type": "4",
+      "meta": {
+        "position": {
+          "x": 2350,
+          "y": 1100
+        }
+      },
+      "data": {
+        "nodeMeta": {
+          "title": "cancelReminder",
+          "description": "为 Rokid 眼镜预约即时或定时提醒，按智能体、收件账号和投递状态查询通知，取消选中的待发送提醒。",
+          "icon": "https://basecloud.rokidcdn.com/basecloud/prod/coze/plugin_default_icon.png",
+          "subTitle": "信风推送:cancelReminder"
+        },
+        "outputs": [
+          {
+            "type": "string",
+            "name": "status",
+            "required": true,
+            "description": "取消成功时为 cancelled。"
+          },
+          {
+            "type": "string",
+            "name": "id",
+            "required": true,
+            "description": "已取消的通知 ID。"
+          },
+          {
+            "required": true,
+            "description": "提醒原计划发送时间，采用含时区的 ISO 8601 字符串。",
+            "type": "string",
+            "name": "sendAt"
+          }
+        ],
+        "inputs": {
+          "inputParameters": [
+            {
+              "name": "accountId",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "blockID": "500100",
+                    "name": "accountId",
+                    "source": "block-output"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "agentId",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "name": "agentId",
+                    "source": "block-output",
+                    "blockID": "192051"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "developerSk",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "name": "developerSk",
+                    "source": "block-output",
+                    "blockID": "192051"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "id",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500100",
+                    "name": "id"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            }
+          ],
+          "settingOnError": {
+            "processType": 1,
+            "timeoutMs": 180000
+          },
+          "apiParam": [
+            {
+              "name": "apiID",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "7714243476090519552",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "apiName",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "信风推送",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "pluginID",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "7714184755045990400",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "pluginName",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "信风推送",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "pluginVersion",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "v2.3.1",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "tips",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "outDocLink",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            }
+          ],
+          "pluginFrom": 0
+        }
+      }
+    },
+    {
+      "id": "500144",
+      "type": "5",
+      "meta": {
+        "position": {
+          "x": 2800,
+          "y": 1100
+        }
+      },
+      "data": {
+        "nodeMeta": {
+          "title": "返回取消结果",
+          "description": "编写代码，处理输入变量来生成返回值",
+          "icon": "https://basecloud.rokidcdn.com/basecloud/prod/HF9Xg_UMeY.jpg",
+          "subTitle": "代码",
+          "mainColor": "#00B2B2"
+        },
+        "outputs": [
+          {
+            "type": "string",
+            "name": "reply"
+          }
+        ],
+        "inputs": {
+          "inputParameters": [
+            {
+              "name": "op",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "literal",
+                  "content": "cancel",
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "status",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500124",
+                    "name": "status"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "id",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500124",
+                    "name": "id"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "sendAt",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500124",
+                    "name": "sendAt"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "expectedId",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "blockID": "500100",
+                    "name": "id",
+                    "source": "block-output"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            }
+          ],
+          "settingOnError": {
+            "processType": 1,
+            "timeoutMs": 60000
+          },
+          "code": "\"\"\"Lingzhu code node. Bind op to a branch constant and the remaining inputs to named outputs.\"\"\"\nimport json\nimport re\n\n\nSTATUSES = ('queued', 'sending', 'sent', 'opened', 'failed', 'uncertain', 'cancelled')\nERRORS = {\n    'invalid_input', 'invalid_request_id', 'request_id_required', 'idempotency_conflict',\n    'invalid_account_id', 'invalid_send_at', 'invalid_content', 'monthly_quota_exceeded',\n    'cannot_cancel', 'reminder_not_found', 'invalid_cursor', 'invalid_status',\n    'invalid_limit', 'subscription_revoked',\n}\n\n\ndef reply(body):\n    return {'reply': 'TRADEWIND_RESULT\\n' + json.dumps(body, ensure_ascii=False, separators=(',', ':'))}\n\n\ndef required(params, key):\n    value = params.get(key)\n    if not isinstance(value, str) or not value.strip():\n        raise ValueError('workflow_mismatch')\n    return value\n\n\ndef recipient(account):\n    if account.startswith('\"'):\n        account = json.loads(account)\n    if not isinstance(account, str) or not account or account != account.strip() or re.search(r'[\"\\x00-\\x1f\\x7f]', account):\n        raise ValueError('workflow_mismatch')\n    return account\n\n\nasync def main(args):\n    p = args.params\n    try:\n        if p.get('error'):\n            error = p['error']\n            return reply({'error': error if isinstance(error, str) and error in ERRORS else 'workflow_error'})\n        op = p.get('op')\n        if op == 'prepare':\n            return reply({'requestId': required(p, 'requestId')})\n        if op in ('list', 'listPage'):\n            account = recipient(required(p, 'currentAccountId'))\n            items = p.get('items')\n            if isinstance(items, str):\n                items = json.loads(items)\n            cursor = p.get('nextCursor')\n            if not isinstance(items, list) or not isinstance(cursor, str):\n                raise ValueError('workflow_mismatch')\n            rows = []\n            for row in items:\n                # Lingzhu passes some list<object> outputs to Python as a list of JSON strings.\n                if isinstance(row, str):\n                    row = json.loads(row)\n                if not isinstance(row, dict):\n                    raise ValueError('workflow_mismatch')\n                if recipient(required(row, 'accountId')) != account:\n                    return reply({'error': 'account_mismatch'})\n                if row.get('status') not in STATUSES or type(row.get('canCancel')) is not bool:\n                    raise ValueError('workflow_mismatch')\n                clean = {k: required(row, k) for k in ('id', 'requestId', 'agentId', 'content', 'status', 'createdAt', 'sendAt')}\n                rows.append(dict(clean, accountId=account, canCancel=row['canCancel']))\n            return reply({'items': rows, 'nextCursor': cursor})\n        if op == 'schedule':\n            result = {k: required(p, k) for k in ('requestId', 'id', 'status', 'sendAt')}\n            if result['requestId'] == required(p, 'expectedRequestId') and result['status'] in STATUSES:\n                return reply(result)\n        if op == 'cancel':\n            result = {k: required(p, k) for k in ('id', 'status', 'sendAt')}\n            if result['id'] == required(p, 'expectedId') and result['status'] == 'cancelled':\n                return reply(result)\n    except (ValueError, RecursionError):\n        pass\n    return reply({'error': 'workflow_mismatch'})\n",
+          "language": 3
+        }
+      }
+    },
+    {
+      "id": "500190",
+      "type": "5",
+      "meta": {
+        "position": {
+          "x": 3280,
+          "y": 260
+        }
+      },
+      "data": {
+        "nodeMeta": {
+          "title": "汇总当前分支的结果",
+          "description": "编写代码，处理输入变量来生成返回值",
+          "icon": "https://basecloud.rokidcdn.com/basecloud/prod/HF9Xg_UMeY.jpg",
+          "subTitle": "代码",
+          "mainColor": "#00B2B2"
+        },
+        "outputs": [
+          {
+            "name": "reply",
+            "type": "string"
+          }
+        ],
+        "inputs": {
+          "inputParameters": [
+            {
+              "name": "fallback",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500100",
+                    "name": "reply"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "prepare",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500140",
+                    "name": "reply"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "schedule",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500141",
+                    "name": "reply"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "list",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500142",
+                    "name": "reply"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "listPage",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500143",
+                    "name": "reply"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            },
+            {
+              "name": "cancel",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "blockID": "500144",
+                    "name": "reply",
+                    "source": "block-output"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            }
+          ],
+          "settingOnError": {
+            "processType": 1,
+            "timeoutMs": 60000
+          },
+          "code": "async def main(args):\n    for key in ('prepare', 'schedule', 'list', 'listPage', 'cancel', 'fallback'):\n        result = args.params.get(key)\n        if isinstance(result, str) and result.startswith('TRADEWIND_RESULT\\n'):\n            return {'reply': result}\n    return {'reply': 'TRADEWIND_RESULT\\n{\"error\":\"workflow_mismatch\"}'}\n",
+          "language": 3
+        }
+      }
+    },
+    {
+      "id": "900001",
+      "type": "2",
+      "meta": {
+        "position": {
+          "x": 3700,
+          "y": 260
+        }
+      },
+      "data": {
+        "nodeMeta": {
+          "title": "结束",
+          "description": "工作流的最终节点，用于返回工作流运行后的结果信息",
+          "icon": "https://basecloud.rokidcdn.com/basecloud/prod/1TKQbUQYX7.jpg"
+        },
+        "inputs": {
+          "inputParameters": [
+            {
+              "name": "output",
+              "input": {
+                "type": "string",
+                "value": {
+                  "type": "ref",
+                  "content": {
+                    "source": "block-output",
+                    "blockID": "500190",
+                    "name": "reply"
+                  },
+                  "rawMeta": {
+                    "type": 1
+                  }
+                }
+              }
+            }
+          ],
+          "content": {
+            "type": "string",
+            "value": {
+              "type": "literal",
+              "content": "{{output}}"
+            }
+          },
+          "streamingOutput": true,
+          "terminatePlan": "useAnswerContent"
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "sourceNodeID": "100001",
+      "targetNodeID": "166352"
+    },
+    {
+      "sourceNodeID": "166352",
+      "targetNodeID": "192051"
+    },
+    {
+      "sourceNodeID": "192051",
+      "targetNodeID": "500100"
+    },
+    {
+      "sourceNodeID": "500100",
+      "targetNodeID": "500110"
+    },
+    {
+      "sourceNodeID": "500110",
+      "targetNodeID": "500120",
+      "sourcePortID": "true"
+    },
+    {
+      "sourceNodeID": "500110",
+      "targetNodeID": "500121",
+      "sourcePortID": "true_1"
+    },
+    {
+      "sourceNodeID": "500110",
+      "targetNodeID": "500122",
+      "sourcePortID": "true_2"
+    },
+    {
+      "sourceNodeID": "500110",
+      "targetNodeID": "500123",
+      "sourcePortID": "true_3"
+    },
+    {
+      "sourceNodeID": "500110",
+      "targetNodeID": "500124",
+      "sourcePortID": "true_4"
+    },
+    {
+      "sourceNodeID": "500110",
+      "targetNodeID": "500190",
+      "sourcePortID": "false"
+    },
+    {
+      "sourceNodeID": "500120",
+      "targetNodeID": "500140"
+    },
+    {
+      "sourceNodeID": "500140",
+      "targetNodeID": "500190"
+    },
+    {
+      "sourceNodeID": "500121",
+      "targetNodeID": "500141"
+    },
+    {
+      "sourceNodeID": "500141",
+      "targetNodeID": "500190"
+    },
+    {
+      "sourceNodeID": "500122",
+      "targetNodeID": "500142"
+    },
+    {
+      "sourceNodeID": "500142",
+      "targetNodeID": "500190"
+    },
+    {
+      "sourceNodeID": "500123",
+      "targetNodeID": "500143"
+    },
+    {
+      "sourceNodeID": "500143",
+      "targetNodeID": "500190"
+    },
+    {
+      "sourceNodeID": "500124",
+      "targetNodeID": "500144"
+    },
+    {
+      "sourceNodeID": "500144",
+      "targetNodeID": "500190"
+    },
+    {
+      "sourceNodeID": "500190",
+      "targetNodeID": "900001"
+    }
+  ],
+  "versions": null
+}

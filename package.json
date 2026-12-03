@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "config:init": "node tools/init-service-config.js",
-    "test": "npm run config:init && node --test",
+    "test": "npm run config:init && node --test && python3 -B -m unittest discover -s workflow",
     "pack": "node tools/pack.js",
     "pack:public": "node tools/pack.js --public"
   },
