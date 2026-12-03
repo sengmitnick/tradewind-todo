@@ -1,4 +1,4 @@
-"""Lingzhu code node. Bind question to USER_INPUT and accountId to get_account_info."""
+"""Lingzhu code node. Bind question to USER_INPUT and accountId to the read-only system account_id."""
 import json
 import re
 from datetime import datetime

@@ -38,9 +38,10 @@
 眼镜通过 `getProfile().accountId` 获取当前 Rokid 账号标识，用它标记提醒的收件人。接入示例只需要账号标识，无需获取手机号。
 
 1. 在 AIUI Studio 创建自己的「信风提醒」项目，记下这个 AIUI 智能体 ID。通知以它的名义发到眼镜。在 Studio 项目设置的「意图描述」填写「用户说打开、进入或启动信风提醒（也可能转写为信封提醒）时，直接启动信风提醒智能体，进入全屏首页」。导入分享包时也要在新项目里设置此项。
-2. 在自己的灵珠空间创建工作流，从插件市场选择张润胜发布的「信风推送」。按下方接线配置四个工具。通知来源使用上一步的 AIUI 智能体 ID，开发者 SK 填在私有节点中。发布工作流，在灵珠智能体编辑器中绑定它。回到「项目开发」，将鼠标移到智能体卡片上，点击插头图标「发布为 API」，记下这个智能体的 **灵珠 Bot ID**。[打开灵珠插件市场](https://rizon.rokid.com/explore/plugin)
-3. 导入[公开分享包](tradewind-todo.aix)后，在 Studio 的 `lib/service-config.local.js` 填入灵珠 Bot ID 字符串。确认该智能体已绑定新版工作流后，将 `reminderWorkflowReady` 设为 `true`，然后打包保存。旧演示工作流可能将无法识别的输入走到预约分支，因此升级前保持开关关闭。
-4. 用自己的 Rokid 账号打开应用，先问「我有哪些提醒」，确认显示提醒或真实空列表，再开始现场预约。SK 只保存在灵珠的私有参数中，眼镜用户无需微信登录。
+2. 在灵珠智能体的「记忆 → 变量 → 编辑变量 → 系统变量 → 用户信息」中启用只读的 `account_id`。工作流用它取得本次调用者的账号，作为插件的收件人。
+3. 给该智能体绑定工作流，从插件市场选择张润胜发布的「信风推送」，按下方接线配置四个工具。通知来源使用步骤 1 记下的 AIUI 智能体 ID，开发者 SK 填在私有节点中。发布工作流后，回到「项目开发」，将鼠标移到智能体卡片上，点击插头图标「发布为 API」，记下这个智能体的 **灵珠 Bot ID**。[打开灵珠插件市场](https://rizon.rokid.com/explore/plugin)
+4. 导入[公开分享包](tradewind-todo.aix)后，在 Studio 的 `lib/service-config.local.js` 填入灵珠 Bot ID 字符串。确认该智能体已绑定新版工作流后，将 `reminderWorkflowReady` 设为 `true`，然后打包保存。旧演示工作流可能将无法识别的输入走到预约分支，因此升级前保持开关关闭。
+5. 用自己的 Rokid 账号打开应用，先问「我有哪些提醒」，确认显示提醒或真实空列表，再开始现场预约。SK 只保存在灵珠的私有参数中，眼镜用户无需微信登录。
 
 只验证工作流可运行 `python3 -B -m unittest discover -s workflow`。开发眼镜应用还需要 Node.js 24 和 AIUI 的 `aix` 命令。在仓库根目录运行以下命令。
 
@@ -58,8 +59,8 @@ npm run pack:public
 
 ```mermaid
 flowchart TD
-    A[开始 · USER_INPUT] --> B[get_account_info · 当前账号]
-    B --> C[配置 agentId 和开发者 SK]
+    A[开始 · USER_INPUT] --> C[配置 agentId 和开发者 SK]
+    B[系统变量 · account_id] -.-> D
     C --> D[校验账号与解析提醒操作]
     D --> E{选择操作}
     E -->|prepare| P[prepareReminder · 领取编号]
@@ -74,7 +75,7 @@ flowchart TD
 
 搭建时从「插件 → 信风推送」选择图中的工具。`listReminders` 放两次，首页查询省略 `cursor`，续页使用上一次返回的 `nextCursor`。两个节点都绑定当前账号；开发者 SK 填在这个工具的请求头参数。预约和取消节点同样绑定当前账号，并引用工作流私有配置里的开发者 SK。
 
-在代码节点中分别使用[指令解析代码](workflow/dispatch.py)和[结果格式化代码](workflow/format_reply.py)。解析节点的 `question` 引用开始节点的 `USER_INPUT`，`accountId` 引用账号工具输出。选择器按解析节点的 `route` 分支，只有命中 `schedule` 和 `cancel` 才能分别进入预约和取消节点。探针和错误走默认分支，返回解析节点生成的 `reply`。
+在代码节点中分别使用[指令解析代码](workflow/dispatch.py)和[结果格式化代码](workflow/format_reply.py)。解析节点的 `question` 引用开始节点的 `USER_INPUT`，`accountId` 引用系统变量 `account_id`。选择器按解析节点的 `route` 分支，只有命中 `schedule` 和 `cancel` 才能分别进入预约和取消节点。探针和错误走默认分支，返回解析节点生成的 `reply`。
 
 <details>
 <summary>在自己的画布上逐个绑定工具参数</summary>
@@ -98,7 +99,7 @@ flowchart TD
 
 `pages/index/index` 是智能体全屏入口。系统语音负责打开应用；进入后，首页的语音识别通过内部 `action` 区分创建、查询和取消。语音使用 `content` 传事项，使用 `delaySeconds` 或带时区的 `sendAt` 传时间。「第二条」中的 `index` 从 1 开始，只对刚展示给当前用户的列表生效。确认取消前会重查同一条记录，已进入投递的提醒会显示最新状态。
 
-应用通过 `invokeAgentApi` 调用灵珠。先以纯文本「查询」校验工作流版本，收到 `tradewind-reminders-v1` 后才发送 JSON 命令。工作流解析指令，校验当前账号，按 `op` 选择对应的市场工具。收件人以灵珠 `get_account_info` 取得的账号为准。协议探针在画布内返回。结束节点输出一行 `TRADEWIND_RESULT`，换行后接该分支的 JSON 结果。
+应用通过 `invokeAgentApi` 调用灵珠。先以纯文本「查询」校验工作流版本，收到 `tradewind-reminders-v1` 后才发送 JSON 命令。工作流将只读系统变量 `account_id` 绑定到解析节点的 `accountId`。如果请求也携带账号，两者必须一致才会执行对应的市场工具。协议探针在画布内返回。结束节点输出一行 `TRADEWIND_RESULT`，换行后接该分支的 JSON 结果。
 
 | 命令 | 市场工具 | 应用传入 | 成功结果 |
 | --- | --- | --- | --- |

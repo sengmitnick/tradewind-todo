@@ -52,18 +52,21 @@ class CanvasBlueprint(unittest.TestCase):
 
     def test_input_identity_credentials_and_selector(self):
         start = self.only(lambda n: n['type'] == '1')
-        account = self.target(start)
-        self.assertEqual(account['data']['nodeMeta']['title'], 'get_account_info')
-        config = self.target(account)
+        config = self.target(start)
+        self.assertTrue(all(n['data']['nodeMeta']['title'] != 'get_account_info' for n in self.nodes.values()))
         groups = config['data']['inputs']['mergeGroups']
         self.assertEqual({g['name']: [literal(v['value']) for v in g['variables']] for g in groups}, {
             'agentId': ['YOUR_AIUI_AGENT_ID'], 'developerSk': ['YOUR_ROKID_DEVELOPER_SK'],
         })
         dispatch = self.target(config)
         self.assertEqual(dispatch['data']['inputs']['code'], self.dispatch_code)
-        self.assertEqual({k: reference(v) for k, v in bindings(dispatch).items()}, {
-            'question': (start['id'], 'USER_INPUT'), 'accountId': (account['id'], 'accountId'),
-        })
+        inputs = bindings(dispatch)
+        self.assertEqual(set(inputs), {'question', 'accountId'})
+        self.assertEqual(reference(inputs['question']), (start['id'], 'USER_INPUT'))
+        account = inputs['accountId']
+        self.assertEqual(account['type'], 'ref')
+        self.assertEqual(account['content']['source'], 'global_variable_system')
+        self.assertEqual(account['content']['path'], ['account_id'])
         selector = self.target(dispatch)
         self.assertEqual(selector['type'], '8')
 
